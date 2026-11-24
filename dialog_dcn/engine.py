@@ -1,8 +1,11 @@
 """Dialog-DCN-1 on an in-process vLLM engine, for recordings and for live audio streams.
 
-A stream's audio is committed in fixed pieces (8 s by default) once 20 ms of audio follows each piece. A committed
-piece never changes, so its content hash lets vLLM reuse its features, its audio encoding and its place in the
-prefix cache on every later update. Each update only processes the audio since the last commit.
+A stream's audio is committed in pieces (2 s by default) once 20 ms of audio follows each piece. A committed piece
+never changes, so its content hash lets vLLM reuse its features, its audio encoding and its place in the prefix cache
+on every later update. Each update only processes the audio since the last commit.
+
+The newest four pieces of the same length merge into one, up to 32 s, so a long stream stays a few audio items
+rather than hundreds. A merge only re-processes the merged audio, since nothing after it is cached yet.
 """
 
 import hashlib
@@ -19,6 +22,7 @@ from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_lo
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
+MERGE = 4  # pieces per merge
 
 
 def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
@@ -27,13 +31,15 @@ def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
 
 @dataclass
 class Stream:
-    """One live audio stream: committed pieces, plus the open audio after them."""
+    """One live audio stream: committed items, plus the open audio after them."""
 
     commit_samples: int
     max_samples: int
+    max_merge_samples: int
     audio: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
-    start: int = 0  # index in `audio` of the first committed piece (the audio before it is margin)
+    start: int = 0  # index in `audio` of the first committed item (the audio before it is margin)
     committed: list[tuple[np.ndarray, str]] = field(default_factory=list)
+    sizes: list[int] = field(default_factory=list)  # each committed item's samples, without margins
     total_samples: int = 0
 
     def append(self, pcm: np.ndarray) -> None:
@@ -41,29 +47,44 @@ class Stream:
         self.total_samples += len(pcm)
         self._commit()
 
-    def _commit(self) -> None:
+    def _build(self, lo: int, hi: int) -> tuple[np.ndarray, str]:
+        """The item for audio[lo:hi], with margins; reflected before the stream's first sample."""
         m = features.MARGIN
+        piece = self.audio[lo : hi + m]
+        if lo >= m:
+            return _item(np.concatenate([self.audio[lo - m : lo], piece]))
+        return _item(np.pad(piece, (m, 0), mode="reflect"))
+
+    def _commit(self) -> None:
         while True:
-            lo = self.start + len(self.committed) * self.commit_samples
+            lo = self.start + sum(self.sizes)
             hi = lo + self.commit_samples
-            if hi + m > len(self.audio):
+            if hi + features.MARGIN > len(self.audio):
                 break
-            left = self.audio[lo - m : lo] if lo >= m else None
-            piece = self.audio[lo : hi + m]
-            item = np.concatenate([left, piece]) if left is not None else np.pad(piece, (m, 0), mode="reflect")
-            self.committed.append(_item(item))
-        # Past the cap, drop the oldest quarter at once, so the prefix cache breaks rarely.
-        while len(self.committed) * self.commit_samples > self.max_samples:
-            drop = max(1, len(self.committed) // 4)
-            self.committed = self.committed[drop:]
-            self.start += drop * self.commit_samples
-            cut = self.start - m
-            self.audio, self.start = self.audio[cut:], m
+            self.committed.append(self._build(lo, hi))
+            self.sizes.append(self.commit_samples)
+            while (
+                len(self.sizes) >= MERGE
+                and len(set(self.sizes[-MERGE:])) == 1
+                # Merges stay under a quarter of the cap, so eviction never has to drop most of the stream.
+                and MERGE * self.sizes[-1] <= min(self.max_merge_samples, self.max_samples // 4)
+            ):
+                size = MERGE * self.sizes[-1]
+                self.committed[-MERGE:] = [self._build(hi - size, hi)]
+                self.sizes[-MERGE:] = [size]
+        # Past the cap, drop at least a quarter of it from the oldest end at once, so the prefix cache breaks rarely.
+        if sum(self.sizes) > self.max_samples:
+            dropped = 0
+            while self.sizes and (dropped < self.max_samples // 4 or sum(self.sizes) > self.max_samples):
+                dropped += self.sizes.pop(0)
+                self.committed.pop(0)
+            cut = self.start + dropped - features.MARGIN
+            self.audio, self.start = self.audio[cut:], features.MARGIN
 
     def items(self) -> list[tuple[np.ndarray, str]]:
-        """Committed pieces plus the open tail, each with margins. Together they encode like the whole window."""
+        """Committed items plus the open tail, each with margins. Together they encode like the whole window."""
         m = features.MARGIN
-        lo = self.start + len(self.committed) * self.commit_samples
+        lo = self.start + sum(self.sizes)
         tail = self.audio[lo:]
         if len(tail) < MIN_ITEM:  # too short for an audio token yet
             return list(self.committed)
@@ -84,7 +105,8 @@ class Engine:
         model: str,
         *,
         mel_floor: float | None = -7.0,
-        commit_seconds: float = 8.0,
+        commit_seconds: float = 2.0,
+        max_merge_seconds: float = 32.0,
         max_audio_seconds: float = 300.0,
         max_context_audios: int = 8,
         max_context_audio_seconds: float = 60.0,
@@ -101,6 +123,7 @@ class Engine:
 
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
         self.max_samples = int(max_audio_seconds * SAMPLE_RATE)
+        self.max_merge_samples = int(max_merge_seconds * SAMPLE_RATE)
         self.max_context_audios = max_context_audios
         self.max_context_samples = int(max_context_audio_seconds * SAMPLE_RATE)
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
@@ -119,7 +142,7 @@ class Engine:
         self._lock = threading.Lock()
 
     def new_stream(self) -> Stream:
-        return Stream(self.commit_samples, self.max_samples)
+        return Stream(self.commit_samples, self.max_samples, self.max_merge_samples)
 
     def ask(self, messages: list[Message], questions: list[Question]) -> list[dict[str, float]]:
         """Questions about a conversation of recorded audio. The last audio is the one the questions are about."""
