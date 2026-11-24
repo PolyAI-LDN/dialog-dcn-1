@@ -7,13 +7,12 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 
 ## What it was trained on
 
-We trained Dialog-DCN-1 to listen to a call, as well as to follow the words. It can tell whether a caller has
-finished, is pausing to think, or is just saying "mm-hm". It hears whether they're talking to the agent or to someone
-in the room, and it tells voices apart. It hears how something is said, such as whether a caller sounds frustrated,
-which word they stressed, or whether they asked a question. It follows letters and digits read out over the phone,
-and whether the caller corrected the agent's read-back. It also hears the other sounds on the line, such as
-voicemail beeps, keypad tones, hold music and phone menus. You write each question in your own words, so try
-decisions beyond these too.
+We trained Dialog-DCN-1 to listen to audio, as well as to follow the words. It can tell whether someone has
+finished speaking, is pausing to think, or is just saying "mm-hm". It tells voices apart, counts the speakers and
+hears who someone is talking to. It hears how something is said, such as whether a speaker sounds frustrated, which
+word they stressed, or whether they asked a question. It follows letters and digits read out loud, and it hears
+sounds other than speech, such as beeps, keypad tones, music and a sneeze. You write each question in your own words,
+so try decisions beyond these too.
 
 ## Quick start
 
