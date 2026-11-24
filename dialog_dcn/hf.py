@@ -1,4 +1,4 @@
-"""Ask Dialog-DCN-1 questions about a recording with plain Hugging Face transformers.
+"""Ask Dialog-DCN-1 questions about recorded audio with plain Hugging Face transformers.
 
 python -m dialog_dcn.hf --model PATH --audio examples/testdata/booking-reference.wav \
     --question "Has the caller finished speaking?" --option "Yes" --option "No"
@@ -7,12 +7,11 @@ python -m dialog_dcn.hf --model PATH --audio examples/testdata/booking-reference
 import argparse
 import json
 
-import numpy as np
 import torch
 from transformers import AutoProcessor, Qwen2_5OmniThinkerForConditionalGeneration
 
 from dialog_dcn.audio import SAMPLE_RATE, load_audio
-from dialog_dcn.prompt import Question, option_token_ids, probs_from_logprobs, render
+from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
 
 
 class HFModel:
@@ -21,12 +20,16 @@ class HFModel:
         self.model = Qwen2_5OmniThinkerForConditionalGeneration.from_pretrained(path, dtype=dtype).to(device).eval()
         self.device = device
 
+    def prompt(self, messages: list[Message], question: Question) -> str:
+        """The prompt text the chat template makes for this conversation and question."""
+        return render(self.processor, messages, question)
+
     @torch.inference_mode()
-    def ask(self, audio: np.ndarray, question: Question) -> dict[str, float]:
+    def ask(self, messages: list[Message], question: Question) -> dict[str, float]:
         """Probability of each option, from one forward pass over the prompt."""
         inputs = self.processor(
-            text=render(self.processor, question),
-            audio=[audio],
+            text=self.prompt(messages, question),
+            audio=[m.audio for m in messages if m.audio is not None],
             sampling_rate=SAMPLE_RATE,
             return_tensors="pt",
         ).to(self.device)
@@ -41,10 +44,12 @@ def main() -> None:
     p.add_argument("--audio", required=True)
     p.add_argument("--question", required=True)
     p.add_argument("--option", action="append", required=True, help="repeat once per option")
+    p.add_argument("--system", default="", help="optional system prompt, e.g. what the agent is doing")
     args = p.parse_args()
     model = HFModel(args.model)
-    probs = model.ask(load_audio(args.audio), Question(args.question, args.option))
-    print(json.dumps(probs, indent=2))
+    messages = [Message("system", args.system)] if args.system else []
+    messages.append(Message("user", audio=load_audio(args.audio)))
+    print(json.dumps(model.ask(messages, Question(args.question, args.option)), indent=2))
 
 
 if __name__ == "__main__":

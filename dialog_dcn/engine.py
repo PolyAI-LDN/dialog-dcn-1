@@ -6,6 +6,7 @@ prefix cache on every later update. Each update only processes the audio since t
 """
 
 import hashlib
+import os
 import threading
 from dataclasses import dataclass, field
 
@@ -14,7 +15,7 @@ from transformers import AutoProcessor
 
 from dialog_dcn import features
 from dialog_dcn.audio import SAMPLE_RATE
-from dialog_dcn.prompt import Question, option_token_ids, probs_from_logprobs, render
+from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
@@ -92,6 +93,8 @@ class Engine:
         if commit_seconds * SAMPLE_RATE % features.SAMPLES_PER_WINDOW:
             raise ValueError("commit_seconds must be a multiple of 2 s, the audio encoder's window")
         features.install(mel_floor)
+        # The engine runs in this process: no engine process left behind when the server stops, no IPC per update.
+        os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
         from vllm import LLM  # after install(), so vLLM's processor picks up the patched feature extractor
 
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
@@ -114,19 +117,29 @@ class Engine:
     def new_stream(self) -> Stream:
         return Stream(self.commit_samples, self.max_samples)
 
-    def ask(self, audio: np.ndarray, questions: list[Question]) -> list[dict[str, float]]:
-        """Questions about a whole recording."""
-        if not MIN_AUDIO <= len(audio) <= self.max_samples:
-            raise ValueError(f"audio must be 0.1 to {self.max_samples / SAMPLE_RATE:.0f} s long")
-        return self.ask_items([_item(features.pad_reflect(audio))], questions)
+    def ask(self, messages: list[Message], questions: list[Question]) -> list[dict[str, float]]:
+        """Questions about a conversation of recorded audio. The last audio is the one the questions are about."""
+        for m in messages:
+            if m.audio is not None and not MIN_AUDIO <= len(m.audio) <= self.max_samples:
+                raise ValueError(f"each audio must be 0.1 to {self.max_samples / SAMPLE_RATE:.0f} s long")
+        items = [_item(features.pad_reflect(m.audio)) for m in messages if m.audio is not None]
+        return self.ask_items(messages, items, questions)
 
-    def ask_stream(self, stream: Stream, questions: list[Question]) -> list[dict[str, float]] | None:
-        """Questions about a stream's audio so far, or None if it has less than 0.1 s."""
-        return self.ask_items(stream.items(), questions) if stream.ready else None
+    def ask_stream(
+        self, context: list[Message], stream: Stream, questions: list[Question]
+    ) -> list[dict[str, float]] | None:
+        """Questions about a stream's audio so far, after the context messages; None if it has less than 0.1 s."""
+        if not stream.ready:
+            return None
+        return self.ask_items(*stream_request(context, stream), questions)
 
-    def ask_items(self, items: list[tuple[np.ndarray, str]], questions: list[Question]) -> list[dict[str, float]]:
+    def ask_items(
+        self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
+    ) -> list[dict[str, float]]:
+        """`items` are every audio's items in order, with margins; the ones past the earlier audios are the last's."""
         from vllm import SamplingParams
 
+        n_earlier = sum(m.audio is not None for m in messages) - 1
         audio = [(a, SAMPLE_RATE) for a, _ in items]
         uuids = [u for _, u in items]
         prompts, params, ids = [], [], []
@@ -134,7 +147,7 @@ class Engine:
             q_ids = option_token_ids(self.processor.tokenizer, len(q.options))
             prompts.append(
                 {
-                    "prompt": render(self.processor, q, len(items)),
+                    "prompt": render(self.processor, messages, q, last_audio_items=len(items) - n_earlier),
                     "multi_modal_data": {"audio": audio},
                     "multi_modal_uuids": {"audio": uuids},
                 }
@@ -148,3 +161,14 @@ class Engine:
             lp = out.outputs[0].logprobs[0]
             answers.append(probs_from_logprobs(q, np.array([lp[i].logprob for i in q_ids])))
         return answers
+
+
+def stream_request(context: list[Message], stream: Stream) -> tuple[list[Message], list[tuple[np.ndarray, str]]]:
+    """The messages and audio items for a stream: its audio is a user message after the context."""
+    if any(m.audio is not None and len(m.audio) < MIN_AUDIO for m in context):
+        raise ValueError("each context audio must be at least 0.1 s long")
+    earlier = [_item(features.pad_reflect(m.audio)) for m in context if m.audio is not None]
+    return [*context, Message("user", audio=_STREAM_PLACEHOLDER)], earlier + stream.items()
+
+
+_STREAM_PLACEHOLDER = np.zeros(0, np.float32)

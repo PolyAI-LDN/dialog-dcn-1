@@ -1,12 +1,17 @@
-"""Questions, the prompt around them, and reading the answer.
+"""Conversations, questions, the prompt around them, and reading the answer.
 
-The question is a system turn before the audio, written the way the training data writes it:
+The model reads a conversation, as a list of messages, and answers multiple-choice questions about it. Messages can be
+system prompts, the agent's turns as text, or user turns carrying audio and optional text. The question goes in a
+system turn after the leading system prompts and before the rest of the conversation, written the way the training
+data writes it:
 
     Question: Is this a music recording?
     Options:
-    (A) Yes.
-    (B) No.
+    (A) Yes
+    (B) No
     Answer with the letter of one option only.
+
+The last audio in the conversation is the audio the question is about. When you stream, it is the audio that grows.
 """
 
 from dataclasses import dataclass, field
@@ -15,6 +20,22 @@ import numpy as np
 
 AUDIO_TOKEN = "<|AUDIO|>"
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ROLES = ("system", "user", "assistant")
+
+
+@dataclass
+class Message:
+    """One turn. `audio` (16 kHz mono float32) is for user turns; it comes before the turn's text."""
+
+    role: str
+    text: str = ""
+    audio: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        if self.role not in ROLES:
+            raise ValueError(f"role must be one of {ROLES}, got {self.role!r}")
+        if self.audio is not None and self.role != "user":
+            raise ValueError("only user messages carry audio")
 
 
 @dataclass
@@ -37,18 +58,33 @@ def question_text(q: Question) -> str:
     return f"Question: {q.text.strip()}\nOptions:\n{options}\nAnswer with the letter of one option only."
 
 
-def render(processor, q: Question, n_audio_items: int = 1) -> str:
-    """The question goes before the audio, so streaming updates only add audio to the end of the prompt.
+def chat_messages(messages: list[Message], q: Question) -> list[dict]:
+    """The conversation with the question inserted, as chat-template messages."""
+    n_system = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
+    out = [{"role": "system", "content": m.text.strip()} for m in messages[:n_system]]
+    out.append({"role": "system", "content": question_text(q)})
+    for m in messages[n_system:]:
+        if m.role == "user":
+            blocks = [{"type": "audio"}] if m.audio is not None else []
+            blocks += [{"type": "text", "text": m.text.strip()}] if m.text.strip() else []
+            out.append({"role": "user", "content": blocks})
+        else:
+            out.append({"role": m.role, "content": m.text.strip()})
+    return out
 
-    Consecutive audio items share one audio span: the model reads them as one continuous clip.
+
+def render(processor, messages: list[Message], q: Question, last_audio_items: int = 1) -> str:
+    """The prompt text, with the last audio split into `last_audio_items` consecutive audio items.
+
+    Consecutive items share one audio span, so the model reads them as one continuous clip. Only the last audio
+    grows while streaming, and everything before it stays the same, so earlier updates' prompts stay cached.
     """
-    messages = [
-        {"role": "system", "content": question_text(q)},
-        {"role": "user", "content": [{"type": "audio"}]},
-    ]
-    text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    assert text.count(AUDIO_TOKEN) == 1, text
-    return text.replace(AUDIO_TOKEN, AUDIO_TOKEN * n_audio_items)
+    text = processor.apply_chat_template(chat_messages(messages, q), tokenize=False, add_generation_prompt=True)
+    n_audio = sum(m.audio is not None for m in messages)
+    if text.count(AUDIO_TOKEN) != n_audio or n_audio == 0:
+        raise ValueError("the conversation needs at least one user message with audio")
+    head, _, tail = text.rpartition(AUDIO_TOKEN)
+    return head + AUDIO_TOKEN * last_audio_items + tail
 
 
 def option_token_ids(tokenizer, n_options: int) -> list[int]:

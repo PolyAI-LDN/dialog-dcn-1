@@ -18,8 +18,12 @@ FRAME = SAMPLE_RATE // 50  # 20 ms, like a phone call's audio frames
 async def run(args: argparse.Namespace) -> None:
     pcm = (np.clip(load_audio(args.audio), -1, 1) * 32767).astype("<i2")
     questions = [{"id": "q", "text": args.question, "options": args.option}]
+    messages = [{"role": "system", "text": args.system}] if args.system else []
+    messages += [{"role": "assistant", "text": args.agent}] if args.agent else []
     async with websockets.connect(f"ws://{args.host}:{args.port}/v1/stream", max_size=None) as ws:
-        await ws.send(json.dumps({"type": "start", "questions": questions, "interval_ms": args.interval_ms}))
+        await ws.send(
+            json.dumps({"type": "start", "messages": messages, "questions": questions, "interval_ms": args.interval_ms})
+        )
 
         async def send() -> None:
             for i in range(0, len(pcm), FRAME):
@@ -44,6 +48,8 @@ def main() -> None:
     p.add_argument("audio")
     p.add_argument("--question", required=True)
     p.add_argument("--option", action="append", required=True)
+    p.add_argument("--system", default="", help="optional system prompt")
+    p.add_argument("--agent", default="", help="optional agent turn before the streamed audio")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--interval_ms", type=int, default=100)

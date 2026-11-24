@@ -2,12 +2,17 @@
 
 python -m dialog_dcn.server --model PATH --port 8000
 
-POST /v1/ask        {"audio": "<base64 audio file>", "questions": [{"id", "text", "options"}]}
+A conversation is a list of messages {"role": "system" | "user" | "assistant", "text", "audio"}, where "audio" is a
+base64 audio file (user messages only). The questions are about the last audio.
+
+POST /v1/ask        {"messages": [...], "questions": [{"id", "text", "options"}]}
                     -> {"answers": [{"id", "probs": {option: p}, "answer": option}]}
-WS   /v1/stream     send {"type": "start", "questions": [...], "interval_ms": 100}, then binary frames of 16 kHz
-                    mono 16-bit little-endian PCM. The server answers every interval_ms while new audio arrives:
+WS   /v1/stream     send {"type": "start", "messages": [...], "questions": [...], "interval_ms": 100}, then binary
+                    frames of 16 kHz mono 16-bit little-endian PCM. The streamed audio is a user message after the
+                    messages. The server answers every interval_ms while new audio arrives:
                     {"type": "answers", "audio_seconds", "latency_ms", "answers": [...]}.
-                    Send {"type": "questions", "questions": [...]} to change the questions mid-stream.
+                    Send {"type": "questions", "questions": [...]} or {"type": "messages", "messages": [...]} to change
+                    the questions or the conversation before the streamed audio.
 """
 
 import argparse
@@ -22,8 +27,19 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from dialog_dcn.audio import pcm16_to_float, to_model_audio
-from dialog_dcn.engine import Engine
-from dialog_dcn.prompt import Question
+from dialog_dcn.engine import Engine, stream_request
+from dialog_dcn.prompt import Message, Question
+
+
+def _messages(data: list[dict]) -> list[Message]:
+    out = []
+    for d in data:
+        audio = None
+        if d.get("audio"):
+            wav, sample_rate = sf.read(io.BytesIO(base64.b64decode(d["audio"])), dtype="float32")
+            audio = to_model_audio(wav, sample_rate)
+        out.append(Message(d["role"], d.get("text", ""), audio))
+    return out
 
 
 def _answers(questions: list[Question], probs: list[dict[str, float]]) -> list[dict]:
@@ -36,9 +52,9 @@ def create_app(engine: Engine) -> FastAPI:
     @app.post("/v1/ask")
     async def ask(body: dict) -> dict:
         try:
-            wav, sample_rate = sf.read(io.BytesIO(base64.b64decode(body["audio"])), dtype="float32")
+            messages = _messages(body["messages"])
             questions = [Question.from_dict(q) for q in body["questions"]]
-            probs = await asyncio.to_thread(engine.ask, to_model_audio(wav, sample_rate), questions)
+            probs = await asyncio.to_thread(engine.ask, messages, questions)
         except (KeyError, ValueError, sf.LibsndfileError) as e:
             raise HTTPException(400, str(e)) from e
         return {"answers": _answers(questions, probs)}
@@ -48,12 +64,13 @@ def create_app(engine: Engine) -> FastAPI:
         await ws.accept()
         start = await ws.receive_json()
         questions = [Question.from_dict(q) for q in start["questions"]]
+        context = _messages(start.get("messages", []))
         interval = start.get("interval_ms", 100) / 1000
         st = engine.new_stream()
         new_audio = asyncio.Event()
 
         async def receive() -> None:
-            nonlocal questions
+            nonlocal questions, context
             while True:
                 msg = await ws.receive()
                 if msg["type"] == "websocket.disconnect":
@@ -65,6 +82,8 @@ def create_app(engine: Engine) -> FastAPI:
                     data = json.loads(msg["text"])
                     if data.get("type") == "questions":
                         questions = [Question.from_dict(q) for q in data["questions"]]
+                    elif data.get("type") == "messages":
+                        context = _messages(data["messages"])
 
         async def answer() -> None:
             while True:
@@ -74,7 +93,8 @@ def create_app(engine: Engine) -> FastAPI:
                 qs = questions
                 if st.ready:
                     # Snapshot on the event loop, so appends during the engine call can't change the items.
-                    probs = await asyncio.to_thread(engine.ask_items, st.items(), qs)
+                    messages, items = stream_request(context, st)
+                    probs = await asyncio.to_thread(engine.ask_items, messages, items, qs)
                     await ws.send_json(
                         {
                             "type": "answers",
