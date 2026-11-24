@@ -17,6 +17,7 @@ from dialog_dcn.audio import SAMPLE_RATE
 from dialog_dcn.prompt import Question, option_token_ids, probs_from_logprobs, render
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
+MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
 
 
 def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
@@ -51,7 +52,7 @@ class Stream:
             item = np.concatenate([left, piece]) if left is not None else np.pad(piece, (m, 0), mode="reflect")
             self.committed.append(_item(item))
         # Past the cap, drop the oldest quarter at once, so the prefix cache breaks rarely.
-        if len(self.committed) * self.commit_samples > self.max_samples:
+        while len(self.committed) * self.commit_samples > self.max_samples:
             drop = max(1, len(self.committed) // 4)
             self.committed = self.committed[drop:]
             self.start += drop * self.commit_samples
@@ -63,7 +64,7 @@ class Stream:
         m = features.MARGIN
         lo = self.start + len(self.committed) * self.commit_samples
         tail = self.audio[lo:]
-        if len(tail) < features.HOP:  # under 10 ms since the last commit: nothing worth a frame yet
+        if len(tail) < MIN_ITEM:  # too short for an audio token yet
             return list(self.committed)
         # Reflected margins where there is no audio yet, matching the stock centred STFT at a recording's ends.
         item = np.pad(tail, (0 if lo >= m else m, m), mode="reflect")
@@ -72,8 +73,8 @@ class Stream:
         return [*self.committed, _item(item)]
 
     @property
-    def window_seconds(self) -> float:
-        return (len(self.audio) - self.start) / SAMPLE_RATE
+    def ready(self) -> bool:
+        return len(self.audio) - self.start >= MIN_AUDIO
 
 
 class Engine:
@@ -85,7 +86,7 @@ class Engine:
         commit_seconds: float = 8.0,
         max_audio_seconds: float = 300.0,
         gpu_memory_utilization: float = 0.85,
-        max_model_len: int = 12_288,
+        max_model_len: int | None = None,
         **engine_kwargs,
     ):
         if commit_seconds * SAMPLE_RATE % features.SAMPLES_PER_WINDOW:
@@ -96,6 +97,8 @@ class Engine:
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
         self.max_samples = int(max_audio_seconds * SAMPLE_RATE)
         max_items = int(max_audio_seconds // commit_seconds) + 2
+        # 25 audio tokens a second, plus room for the question.
+        max_model_len = max_model_len or int(max_audio_seconds * 25) + 1024
         self.llm = LLM(
             model=model,
             hf_overrides={"architectures": ["Qwen2_5OmniModel"]},
@@ -103,7 +106,6 @@ class Engine:
             gpu_memory_utilization=gpu_memory_utilization,
             enable_prefix_caching=True,
             limit_mm_per_prompt={"audio": max_items, "image": 0, "video": 0},
-            max_logprobs=len("ABCDEFGHIJKLMNOPQRST"),
             **engine_kwargs,
         )
         self.processor = AutoProcessor.from_pretrained(model)
@@ -114,15 +116,15 @@ class Engine:
 
     def ask(self, audio: np.ndarray, questions: list[Question]) -> list[dict[str, float]]:
         """Questions about a whole recording."""
-        return self._answer([_item(features.pad_reflect(audio))], questions)
+        if not MIN_AUDIO <= len(audio) <= self.max_samples:
+            raise ValueError(f"audio must be 0.1 to {self.max_samples / SAMPLE_RATE:.0f} s long")
+        return self.ask_items([_item(features.pad_reflect(audio))], questions)
 
     def ask_stream(self, stream: Stream, questions: list[Question]) -> list[dict[str, float]] | None:
         """Questions about a stream's audio so far, or None if it has less than 0.1 s."""
-        if len(stream.audio) - stream.start < MIN_AUDIO:
-            return None
-        return self._answer(stream.items(), questions)
+        return self.ask_items(stream.items(), questions) if stream.ready else None
 
-    def _answer(self, items: list[tuple[np.ndarray, str]], questions: list[Question]) -> list[dict[str, float]]:
+    def ask_items(self, items: list[tuple[np.ndarray, str]], questions: list[Question]) -> list[dict[str, float]]:
         from vllm import SamplingParams
 
         audio = [(a, SAMPLE_RATE) for a, _ in items]
@@ -137,13 +139,12 @@ class Engine:
                     "multi_modal_uuids": {"audio": uuids},
                 }
             )
-            # Only the option letters are allowed, so the returned log-probabilities are over the options.
-            params.append(SamplingParams(max_tokens=1, temperature=0.0, logprobs=len(q_ids), allowed_token_ids=q_ids))
+            params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
             ids.append(q_ids)
         with self._lock:  # one call at a time: all of a call's questions go through the engine together
             outputs = self.llm.generate(prompts, params, use_tqdm=False)
         answers = []
         for q, q_ids, out in zip(questions, ids, outputs):
             lp = out.outputs[0].logprobs[0]
-            answers.append(probs_from_logprobs(q, np.array([lp[i].logprob if i in lp else -np.inf for i in q_ids])))
+            answers.append(probs_from_logprobs(q, np.array([lp[i].logprob for i in q_ids])))
         return answers

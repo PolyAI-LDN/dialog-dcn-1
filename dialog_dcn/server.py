@@ -19,7 +19,7 @@ import time
 
 import soundfile as sf
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from dialog_dcn.audio import pcm16_to_float, to_model_audio
 from dialog_dcn.engine import Engine
@@ -35,9 +35,12 @@ def create_app(engine: Engine) -> FastAPI:
 
     @app.post("/v1/ask")
     async def ask(body: dict) -> dict:
-        wav, sample_rate = sf.read(io.BytesIO(base64.b64decode(body["audio"])), dtype="float32")
-        questions = [Question.from_dict(q) for q in body["questions"]]
-        probs = await asyncio.to_thread(engine.ask, to_model_audio(wav, sample_rate), questions)
+        try:
+            wav, sample_rate = sf.read(io.BytesIO(base64.b64decode(body["audio"])), dtype="float32")
+            questions = [Question.from_dict(q) for q in body["questions"]]
+            probs = await asyncio.to_thread(engine.ask, to_model_audio(wav, sample_rate), questions)
+        except (KeyError, ValueError, sf.LibsndfileError) as e:
+            raise HTTPException(400, str(e)) from e
         return {"answers": _answers(questions, probs)}
 
     @app.websocket("/v1/stream")
@@ -69,8 +72,9 @@ def create_app(engine: Engine) -> FastAPI:
                 new_audio.clear()
                 t0 = time.perf_counter()
                 qs = questions
-                probs = await asyncio.to_thread(engine.ask_stream, st, qs)
-                if probs is not None:
+                if st.ready:
+                    # Snapshot on the event loop, so appends during the engine call can't change the items.
+                    probs = await asyncio.to_thread(engine.ask_items, st.items(), qs)
                     await ws.send_json(
                         {
                             "type": "answers",
@@ -83,7 +87,11 @@ def create_app(engine: Engine) -> FastAPI:
 
         tasks = [asyncio.create_task(receive()), asyncio.create_task(answer())]
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            for t in done:
+                if not isinstance(t.exception(), WebSocketDisconnect):
+                    await ws.send_json({"type": "error", "message": repr(t.exception())})
+                    await ws.close(code=1011)
         finally:
             for t in tasks:
                 t.cancel()

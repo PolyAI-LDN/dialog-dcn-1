@@ -24,7 +24,7 @@ uv run --extra server python -m dialog_dcn.server --model MODEL --port 8000
 
 `POST /v1/ask` answers questions about a whole recording. `/v1/stream` is a WebSocket: send the questions, then
 16 kHz 16-bit PCM audio, and it sends back answers about 10 times a second as the audio arrives.
-`examples/stream_file.py` streams a file to it in real time. The server docstring in
+`uv run --extra server python examples/stream_file.py` streams a file to it in real time. The server docstring in
 [`dialog_dcn/server.py`](dialog_dcn/server.py) describes the messages.
 
 ## Licence
