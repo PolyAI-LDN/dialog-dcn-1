@@ -20,13 +20,13 @@ messages = [
     Message("assistant", "Could I have your booking reference, please?"),
     Message("user", audio=load_audio("examples/testdata/booking-reference.wav")),
 ]
-question = Question("Has the caller finished reading out their booking reference?", ["Yes", "No"])
+question = Question("Has the caller finished reading out their booking reference?", ["Yes.", "No."])
 print(model.ask(messages, question))  # a probability for each option
 ```
 
 `model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. In
-[`examples/`](examples), `booking_reference.py` runs this example and `speaker_id.py` asks who is speaking, given
-voice samples earlier in the conversation.
+[`examples/`](examples), `streaming_question.py` streams this recording to the server in real time and prints the
+answer as it changes, and `in_context_audio.py` gives voice samples earlier in the conversation and asks who is speaking.
 
 To stream live audio, start the server, which runs the model on vLLM:
 
@@ -36,7 +36,7 @@ uv run --extra server python -m dialog_dcn.server --model MODEL --port 8000
 
 `POST /v1/ask` answers questions about recorded audio. `/v1/stream` is a WebSocket: send the conversation so far and
 the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 times a second as the audio arrives.
-`uv run --extra server python examples/stream_file.py` streams a file to it in real time. The server docstring in
+[`dialog_dcn/client.py`](dialog_dcn/client.py) is a small Python client for both, and the server docstring in
 [`dialog_dcn/server.py`](dialog_dcn/server.py) describes the messages.
 
 ## Licence

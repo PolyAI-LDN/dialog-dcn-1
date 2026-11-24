@@ -86,6 +86,8 @@ class Engine:
         mel_floor: float | None = -6.8,
         commit_seconds: float = 8.0,
         max_audio_seconds: float = 300.0,
+        max_context_audios: int = 8,
+        max_context_audio_seconds: float = 60.0,
         gpu_memory_utilization: float = 0.85,
         max_model_len: int | None = None,
         **engine_kwargs,
@@ -99,9 +101,11 @@ class Engine:
 
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
         self.max_samples = int(max_audio_seconds * SAMPLE_RATE)
-        max_items = int(max_audio_seconds // commit_seconds) + 2
+        self.max_context_audios = max_context_audios
+        self.max_context_samples = int(max_context_audio_seconds * SAMPLE_RATE)
+        max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
         # 25 audio tokens a second, plus room for the question.
-        max_model_len = max_model_len or int(max_audio_seconds * 25) + 1024
+        max_model_len = max_model_len or int((max_audio_seconds + max_context_audio_seconds) * 25) + 2048
         self.llm = LLM(
             model=model,
             hf_overrides={"architectures": ["Qwen2_5OmniModel"]},
@@ -139,7 +143,13 @@ class Engine:
         """`items` are every audio's items in order, with margins; the ones past the earlier audios are the last's."""
         from vllm import SamplingParams
 
-        n_earlier = sum(m.audio is not None for m in messages) - 1
+        earlier = [m.audio for m in messages if m.audio is not None][:-1]
+        n_earlier = len(earlier)
+        if n_earlier > self.max_context_audios or sum(map(len, earlier)) > self.max_context_samples:
+            raise ValueError(
+                f"audio before the last: at most {self.max_context_audios} clips, "
+                f"{self.max_context_samples / SAMPLE_RATE:.0f} s in all"
+            )
         audio = [(a, SAMPLE_RATE) for a, _ in items]
         uuids = [u for _, u in items]
         prompts, params, ids = [], [], []

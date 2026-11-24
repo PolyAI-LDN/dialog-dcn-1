@@ -55,17 +55,22 @@ def create_app(engine: Engine) -> FastAPI:
             messages = _messages(body["messages"])
             questions = [Question.from_dict(q) for q in body["questions"]]
             probs = await asyncio.to_thread(engine.ask, messages, questions)
-        except (KeyError, ValueError, sf.LibsndfileError) as e:
+        except (KeyError, ValueError, TypeError, AttributeError, sf.LibsndfileError) as e:
             raise HTTPException(400, str(e)) from e
         return {"answers": _answers(questions, probs)}
 
     @app.websocket("/v1/stream")
     async def stream(ws: WebSocket) -> None:
         await ws.accept()
-        start = await ws.receive_json()
-        questions = [Question.from_dict(q) for q in start["questions"]]
-        context = _messages(start.get("messages", []))
-        interval = start.get("interval_ms", 100) / 1000
+        try:
+            start = await ws.receive_json()
+            questions = [Question.from_dict(q) for q in start["questions"]]
+            context = _messages(start.get("messages", []))
+            interval = start.get("interval_ms", 100) / 1000
+        except (KeyError, ValueError, TypeError, AttributeError, sf.LibsndfileError) as e:
+            await ws.send_json({"type": "error", "message": f"bad start message: {e!r}"})
+            await ws.close(code=1003)
+            return
         st = engine.new_stream()
         new_audio = asyncio.Event()
 

@@ -1,8 +1,9 @@
-"""Ask who is speaking, given voice samples earlier in the conversation.
+"""Put audio in the conversation as context: voice samples, then a question about who speaks in the last clip.
 
-Each voice sample is a user message with audio and a label. The last audio is the one the question is about.
+Each sample is a user message with audio and a label. The last audio is the one the question is about. The script
+prints the prompt the chat template makes, then the answer.
 
-uv run python examples/speaker_id.py --model MODEL
+uv run python examples/in_context_audio.py --model MODEL
 """
 
 import argparse
@@ -24,7 +25,7 @@ def main() -> None:
     messages = [
         Message("user", "Here's a sample of Person 1's voice.", load_audio(TESTDATA / "speaker-1-sample.wav")),
         Message("user", "Here's a sample of Person 2's voice.", load_audio(TESTDATA / "speaker-2-sample.wav")),
-        Message("user", audio=load_audio(TESTDATA / "booking-reference.wav")),
+        Message("user", audio=load_audio(TESTDATA / "speaker-test.wav")),
     ]
     question = Question("Whose voice is in the last clip?", ["Person 1", "Person 2", "None of them"])
     print(model.prompt(messages, question))

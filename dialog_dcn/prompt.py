@@ -7,9 +7,11 @@ data writes it:
 
     Question: Is this a music recording?
     Options:
-    (A) Yes
-    (B) No
+    (A) Yes.
+    (B) No.
     Answer with the letter of one option only.
+
+Options are used exactly as written. Training wrote yes/no options as "Yes." and "No.", so write them that way.
 
 The last audio in the conversation is the audio the question is about. When you stream, it is the audio that grows.
 """

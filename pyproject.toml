@@ -10,13 +10,13 @@ dependencies = [
     "soundfile",
     "torch",
     "transformers>=5.19",
+    "websockets",
 ]
 
 [project.optional-dependencies]
 server = [
     "fastapi",
     "uvicorn[standard]",
-    "websockets",
     "vllm==0.34.0",
 ]
 
