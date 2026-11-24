@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 AUDIO_TOKEN = "<|AUDIO|>"
-LETTERS = "ABCDEFGHIJKLMNOPQRST"
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
 @dataclass
@@ -32,13 +32,8 @@ class Question:
         return cls(text=d["text"], options=list(d["options"]), id=d.get("id", ""))
 
 
-def _sentence(text: str) -> str:
-    text = text.strip()
-    return text if text[-1:] in ".?!" else text + "."
-
-
 def question_text(q: Question) -> str:
-    options = "\n".join(f"({LETTERS[i]}) {_sentence(option)}" for i, option in enumerate(q.options))
+    options = "\n".join(f"({LETTERS[i]}) {option.strip()}" for i, option in enumerate(q.options))
     return f"Question: {q.text.strip()}\nOptions:\n{options}\nAnswer with the letter of one option only."
 
 
