@@ -2,8 +2,8 @@
 
 The model reads a conversation, as a list of messages, and answers multiple-choice questions about it. Messages can be
 system prompts, the agent's turns as text, or user turns carrying audio and optional text. The question goes in a
-system turn after the leading system prompts and before the rest of the conversation, written the way the training
-data writes it:
+system turn after the conversation, so several questions about the same audio share every token before the question
+and the server processes that audio once for all of them. It is written the way the training data writes it:
 
     Question: Is this a music recording?
     Options:
@@ -61,17 +61,16 @@ def question_text(q: Question) -> str:
 
 
 def chat_messages(messages: list[Message], q: Question) -> list[dict]:
-    """The conversation with the question inserted, as chat-template messages."""
-    n_system = next((i for i, m in enumerate(messages) if m.role != "system"), len(messages))
-    out = [{"role": "system", "content": m.text.strip()} for m in messages[:n_system]]
-    out.append({"role": "system", "content": question_text(q)})
-    for m in messages[n_system:]:
+    """The conversation followed by the question, as chat-template messages."""
+    out = []
+    for m in messages:
         if m.role == "user":
             blocks = [{"type": "audio"}] if m.audio is not None else []
             blocks += [{"type": "text", "text": m.text.strip()}] if m.text.strip() else []
             out.append({"role": "user", "content": blocks})
         else:
             out.append({"role": m.role, "content": m.text.strip()})
+    out.append({"role": "system", "content": question_text(q)})
     return out
 
 
@@ -79,7 +78,7 @@ def render(processor, messages: list[Message], q: Question, last_audio_items: in
     """The prompt text, with the last audio split into `last_audio_items` consecutive audio items.
 
     Consecutive items share one audio span, so the model reads them as one continuous clip. Only the last audio
-    grows while streaming, and everything before it stays the same, so earlier updates' prompts stay cached.
+    grows while streaming, and everything before it stays the same, so earlier updates' audio stays cached.
     """
     text = processor.apply_chat_template(chat_messages(messages, q), tokenize=False, add_generation_prompt=True)
     n_audio = sum(m.audio is not None for m in messages)

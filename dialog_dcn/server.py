@@ -129,7 +129,7 @@ def main() -> None:
     p.add_argument("--model", required=True, help="checkpoint folder or Hugging Face repo id")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--mel_floor", type=float, default=-6.8, help="absolute log10 mel floor (TODO: the trained value)")
+    p.add_argument("--mel_floor", type=float, default=-7.0, help="absolute log10 mel floor, as in training")
     p.add_argument("--commit_seconds", type=float, default=8.0, help="stream piece size, a multiple of 2 s")
     p.add_argument("--max_audio_seconds", type=float, default=300.0, help="how much of a stream the model hears")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)

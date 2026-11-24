@@ -83,7 +83,7 @@ class Engine:
         self,
         model: str,
         *,
-        mel_floor: float | None = -6.8,
+        mel_floor: float | None = -7.0,
         commit_seconds: float = 8.0,
         max_audio_seconds: float = 300.0,
         max_context_audios: int = 8,
@@ -164,7 +164,7 @@ class Engine:
             )
             params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
             ids.append(q_ids)
-        with self._lock:  # one call at a time: all of a call's questions go through the engine together
+        with self._lock:  # one call at a time: all of an update's questions go through the engine together
             outputs = self.llm.generate(prompts, params, use_tqdm=False)
         answers = []
         for q, q_ids, out in zip(questions, ids, outputs):

@@ -2,8 +2,8 @@
 
 The conversation so far is the context: a system prompt and the agent's question as text. The caller's audio streams
 in after it. Ask all your questions on one stream: each update sends them to the engine together, in one call, and
-they share the audio. The server encodes each piece of audio once for all of them, and only the audio since the last
-update is new work. Start the server first:
+each question comes after the audio in the prompt, so they all build on the same cached audio. Start the server
+first:
 
 uv run --extra server python -m dialog_dcn.server --model MODEL --port 8000
 uv run python examples/streaming_questions.py
