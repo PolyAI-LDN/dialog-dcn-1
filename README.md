@@ -25,7 +25,8 @@ print(model.ask(messages, question))  # a probability for each option
 ```
 
 `model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. In
-[`examples/`](examples), `streaming_questions.py` streams this recording to the server in real time and prints three
+[`examples/`](examples), `ask_questions.py` asks three questions about a recording of keypad tones,
+`streaming_questions.py` streams this recording to the server in real time and prints three
 questions' answers as they change, all asked together on one stream, and `in_context_audio.py` gives voice samples earlier in the conversation and asks who is speaking.
 
 To stream live audio, start the server, which runs the model on vLLM:
