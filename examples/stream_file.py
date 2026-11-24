@@ -1,6 +1,6 @@
 """Stream an audio file to a running Dialog-DCN-1 server in real time and print its answers as they change.
 
-python examples/stream_file.py call.wav --question "Has the caller finished speaking?" --option Yes --option No
+python examples/stream_file.py examples/testdata/booking-reference.wav --question "Has the caller finished speaking?" --option Yes --option No
 """
 
 import argparse

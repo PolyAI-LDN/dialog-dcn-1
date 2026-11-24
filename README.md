@@ -10,7 +10,7 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 Ask a question about a recording with Hugging Face transformers:
 
 ```
-uv run python -m dialog_dcn.hf --model MODEL --audio call.wav \
+uv run python -m dialog_dcn.hf --model MODEL --audio examples/testdata/booking-reference.wav \
     --question "Has the caller finished speaking?" --option "Yes" --option "No"
 ```
 

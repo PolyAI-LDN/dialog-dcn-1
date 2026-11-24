@@ -1,6 +1,6 @@
 """Ask Dialog-DCN-1 questions about a recording with plain Hugging Face transformers.
 
-python -m dialog_dcn.hf --model PATH --audio call.wav \
+python -m dialog_dcn.hf --model PATH --audio examples/testdata/booking-reference.wav \
     --question "Has the caller finished speaking?" --option "Yes" --option "No"
 """
 
