@@ -7,7 +7,8 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 
 ## What it was trained on
 
-The training data covers these kinds of task. You write each question in your own words, so try others too.
+Here are some of the kinds of task in its training data. You write each question in your own words, so try others
+too.
 
 - Turn-taking: whether a speaker has finished, is pausing or is mid-sentence, and how long the gap before a reply is
 - Backchannels, barge-ins, background speech and echo
