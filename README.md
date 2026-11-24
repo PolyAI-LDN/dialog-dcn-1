@@ -7,12 +7,22 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 
 ## What it was trained on
 
-We trained Dialog-DCN-1 to listen to audio, as well as to follow the words. It can tell whether someone has
-finished speaking, is pausing to think, or is just saying "mm-hm". It tells voices apart, counts the speakers and
-hears who someone is talking to. It hears how something is said, such as whether a speaker sounds frustrated, which
-word they stressed, or whether they asked a question. It follows letters and digits read out loud, and it hears
-sounds other than speech, such as beeps, keypad tones, music and a sneeze. You write each question in your own words,
-so try decisions beyond these too.
+The training data covers these kinds of task. You write each question in your own words, so try others too.
+
+- Turn-taking: whether a speaker has finished, is pausing or is mid-sentence, and how long the gap before a reply is
+- Backchannels, barge-ins, background speech and echo
+- Who a speaker is addressing
+- Speaker counting, diarization and speaker identification from voice samples
+- Who said what, and the order of turns and events
+- Whether a word or phrase was said, and whether a transcript is correct
+- Spelled letters and digits, such as codes, numbers and names
+- Emotion, stress and intonation, speaking rate, pitch and loudness
+- Comparing two clips
+- Language identification and multilingual speech
+- Errors and glitches in synthetic speech
+- Telephony tones: keypad tones, ringback, busy tones and beeps
+- Sounds, changes in sound, and music
+- Questions that need reasoning about what was said
 
 ## Quick start
 
