@@ -24,10 +24,13 @@ question = Question("Has the caller finished reading out their booking reference
 print(model.ask(messages, question))  # a probability for each option
 ```
 
-`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. In
-[`examples/`](examples), `ask_questions.py` asks three questions about a recording of keypad tones,
-`streaming_questions.py` streams this recording to the server in real time and prints three
-questions' answers as they change, all asked together on one stream, and `in_context_audio.py` gives voice samples earlier in the conversation and asks who is speaking.
+`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. There are three more
+examples in [`examples/`](examples):
+
+- `ask_questions.py` asks three questions about a recording of keypad tones.
+- `streaming_questions.py` streams the booking-reference recording to the server in real time, asks three questions
+  together on one stream, and prints the answers as they change.
+- `in_context_audio.py` puts voice samples earlier in the conversation and asks who is speaking in the last clip.
 
 To stream live audio, start the server, which runs the model on vLLM:
 
