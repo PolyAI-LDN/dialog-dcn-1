@@ -66,7 +66,8 @@ class Stream:
             while (
                 len(self.sizes) >= MERGE
                 and len(set(self.sizes[-MERGE:])) == 1
-                and MERGE * self.sizes[-1] <= self.max_merge_samples
+                # Merges stay under a quarter of the cap, so eviction never has to drop most of the stream.
+                and MERGE * self.sizes[-1] <= min(self.max_merge_samples, self.max_samples // 4)
             ):
                 size = MERGE * self.sizes[-1]
                 self.committed[-MERGE:] = [self._build(hi - size, hi)]

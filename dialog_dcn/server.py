@@ -131,6 +131,7 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--mel_floor", type=float, default=-7.0, help="absolute log10 mel floor, as in training")
     p.add_argument("--commit_seconds", type=float, default=2.0, help="stream piece size, a multiple of 2 s")
+    p.add_argument("--max_merge_seconds", type=float, default=32.0, help="largest merged stream item; 0 never merges")
     p.add_argument("--max_audio_seconds", type=float, default=300.0, help="how much of a stream the model hears")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
     args = p.parse_args()
@@ -138,6 +139,7 @@ def main() -> None:
         args.model,
         mel_floor=args.mel_floor,
         commit_seconds=args.commit_seconds,
+        max_merge_seconds=args.max_merge_seconds,
         max_audio_seconds=args.max_audio_seconds,
         gpu_memory_utilization=args.gpu_memory_utilization,
     )
