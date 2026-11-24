@@ -5,6 +5,26 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 
 [Weights on Hugging Face](#) (TBD) · [Landing page](#) (TBD) · [Model card](MODEL_CARD.md)
 
+## What it was trained on
+
+Here are some of the kinds of task in its training data. You write each question in your own words, so try others
+too.
+
+- Turn-taking: whether a speaker has finished, is pausing or is mid-sentence, and how long the gap before a reply is
+- Backchannels, barge-ins, background speech and echo
+- Who a speaker is addressing
+- Speaker counting, diarization and speaker identification from voice samples
+- Who said what, and the order of turns and events
+- Whether a word or phrase was said, and whether a transcript is correct
+- Spelled letters and digits, such as codes, numbers and names
+- Emotion, stress and intonation, speaking rate, pitch and loudness
+- Comparing two clips
+- Language identification and multilingual speech
+- Errors and glitches in synthetic speech
+- Telephony tones: keypad tones, ringback, busy tones and beeps
+- Sounds, changes in sound, and music
+- Questions that need reasoning about what was said
+
 ## Quick start
 
 The model reads a conversation and answers a question about its last audio. The conversation is a list of messages:
@@ -24,13 +44,9 @@ question = Question("Has the caller finished reading out their booking reference
 print(model.ask(messages, question))  # a probability for each option
 ```
 
-`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. There are three more
-examples in [`examples/`](examples):
-
-- `ask_questions.py` asks three questions about a recording of keypad tones.
-- `streaming_questions.py` streams the booking-reference recording to the server in real time, asks three questions
-  together on one stream, and prints the answers as they change.
-- `in_context_audio.py` puts voice samples earlier in the conversation and asks who is speaking in the last clip.
+`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. The
+[`examples/`](examples) folder has more, including asking several questions about one recording, streaming a call to
+the server, and putting voice samples earlier in the conversation.
 
 To stream live audio, start the server, which runs the model on vLLM:
 
