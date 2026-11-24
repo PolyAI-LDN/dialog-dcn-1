@@ -5,6 +5,16 @@ phone call, from the audio itself. You can ask about a recording, or keep asking
 
 [Weights on Hugging Face](#) (TBD) · [Landing page](#) (TBD) · [Model card](MODEL_CARD.md)
 
+## What it was trained on
+
+We trained Dialog-DCN-1 to listen to a call, as well as to follow the words. It can tell whether a caller has
+finished, is pausing to think, or is just saying "mm-hm". It hears whether they're talking to the agent or to someone
+in the room, and it tells voices apart. It hears how something is said, such as whether a caller sounds frustrated,
+which word they stressed, or whether they asked a question. It follows letters and digits read out over the phone,
+and whether the caller corrected the agent's read-back. It also hears the other sounds on the line, such as
+voicemail beeps, keypad tones, hold music and phone menus. You write each question in your own words, so try
+decisions beyond these too.
+
 ## Quick start
 
 The model reads a conversation and answers a question about its last audio. The conversation is a list of messages:
@@ -24,13 +34,9 @@ question = Question("Has the caller finished reading out their booking reference
 print(model.ask(messages, question))  # a probability for each option
 ```
 
-`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. There are three more
-examples in [`examples/`](examples):
-
-- `ask_questions.py` asks three questions about a recording of keypad tones.
-- `streaming_questions.py` streams the booking-reference recording to the server in real time, asks three questions
-  together on one stream, and prints the answers as they change.
-- `in_context_audio.py` puts voice samples earlier in the conversation and asks who is speaking in the last clip.
+`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. The
+[`examples/`](examples) folder has more, including asking several questions about one recording, streaming a call to
+the server, and putting voice samples earlier in the conversation.
 
 To stream live audio, start the server, which runs the model on vLLM:
 
