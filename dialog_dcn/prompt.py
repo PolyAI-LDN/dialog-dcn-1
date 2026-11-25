@@ -11,7 +11,8 @@ and the server processes that audio once for all of them. It is written the way 
     (B) No.
     Answer with the letter of one option only.
 
-Options are used exactly as written. Training wrote yes/no options as "Yes." and "No.", so write them that way.
+Options are labelled A–Z, then a–z, α–ω and 0–9, up to 86. The model was trained with at most 26 options, so longer
+lists are less reliable. Options are used exactly as written. Training wrote yes/no options as "Yes." and "No.", so write them that way.
 
 The last audio in the conversation is the audio the question is about. When you stream, it is the audio that grows.
 """
@@ -21,7 +22,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 AUDIO_TOKEN = "<|AUDIO|>"
-LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+# Option labels, up to 86 options. Each is one token in the Qwen2.5-Omni, Qwen3-Omni and Gemma 4 tokenizers.
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzαβγδεζηθικλμνξοπρστυφχψω0123456789"
 ROLES = ("system", "user", "assistant")
 
 
@@ -89,10 +91,11 @@ def render(processor, messages: list[Message], q: Question, last_audio_items: in
 
 
 def option_token_ids(tokenizer, n_options: int) -> list[int]:
-    ids = [tokenizer.convert_tokens_to_ids(letter) for letter in LETTERS[:n_options]]
-    if any(i is None or i == tokenizer.unk_token_id for i in ids):
+    # encode, not convert_tokens_to_ids: byte-level vocabularies store non-ASCII letters like "α" as byte strings.
+    ids = [tokenizer.encode(letter, add_special_tokens=False) for letter in LETTERS[:n_options]]
+    if any(len(i) != 1 for i in ids):
         raise ValueError("option letters must each be a single token")
-    return ids
+    return [i[0] for i in ids]
 
 
 def probs_from_logprobs(q: Question, logprobs: np.ndarray) -> dict[str, float]:
