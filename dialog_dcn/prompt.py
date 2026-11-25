@@ -11,8 +11,7 @@ and the server processes that audio once for all of them. It is written the way 
     (B) No.
     Answer with the letter of one option only.
 
-Options are labelled A–Z, then a–z, α–ω and 0–9, up to 86. The model was trained with at most 26 options, so longer
-lists are less reliable. Options are used exactly as written. Training wrote yes/no options as "Yes." and "No.", so write them that way.
+Options are labelled A–Z, then a–z, α–ω and 0–9, up to 86. Options are used exactly as written. Training wrote yes/no options as "Yes." and "No.", so write them that way.
 
 The last audio in the conversation is the audio the question is about. When you stream, it is the audio that grows.
 """
