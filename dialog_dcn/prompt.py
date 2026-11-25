@@ -3,7 +3,7 @@
 The model reads a conversation, as a list of messages, and answers multiple-choice questions about it. Messages can be
 system prompts, the agent's turns as text, or user turns carrying audio and optional text. The question goes in a
 system turn after the conversation, so several questions about the same audio share every token before the question
-and the server processes that audio once for all of them. It is written the way the training data writes it:
+and the server processes that audio once for all of them. It looks like this:
 
     Question: Is this a music recording?
     Options:
@@ -11,8 +11,8 @@ and the server processes that audio once for all of them. It is written the way 
     (B) No.
     Answer with the letter of one option only.
 
-Options are labelled A–Z, then a–z, α–ω and 0–9, up to 86. Options are used exactly as written. Training wrote yes/no
-options as "Yes." and "No.", so write them that way.
+Options are labelled A–Z, then a–z, α–ω and 0–9, up to 86. Options are used exactly as written. Write yes/no options
+as "Yes." and "No.".
 
 The last audio in the conversation is the audio the question is about. When you stream, it is the audio that grows.
 """
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 AUDIO_TOKEN = "<|AUDIO|>"
-# Option labels, up to 86 options. Each is one token in the Qwen2.5-Omni, Qwen3-Omni and Gemma 4 tokenizers.
+# Option labels, up to 86 options. The answer is read from one token, so each label must be a single token.
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzαβγδεζηθικλμνξοπρστυφχψω0123456789"
 ROLES = ("system", "user", "assistant")
 
