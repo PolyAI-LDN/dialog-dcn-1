@@ -3,7 +3,7 @@
 Dialog-DCN-1 is PolyAI's open-source audio decision model. It answers multiple-choice questions about audio, such as a
 phone call, from the audio itself. You can ask about a recording, or keep asking while a live call streams in.
 
-[Weights on Hugging Face](#) (TBD) · [Landing page](#) (TBD)
+[Weights on Hugging Face](https://huggingface.co/PolyAI/Dialog-DCN-1-7B) · [Landing page](#) (TBD)
 
 ## What it was trained on
 
@@ -34,7 +34,7 @@ system prompts, the agent's turns as text, and user turns with audio. In Python,
 from dialog_dcn import Message, Question, load_audio
 from dialog_dcn.hf import HFModel
 
-model = HFModel(MODEL)  # a checkpoint folder or Hugging Face repo id (TBD)
+model = HFModel()  # downloads PolyAI/Dialog-DCN-1-7B from Hugging Face
 messages = [
     Message("system", "You answer the phone for a hotel. Booking references are 6 characters, letters and digits."),
     Message("assistant", "Could I have your booking reference, please?"),
@@ -51,8 +51,10 @@ the server, and putting voice samples earlier in the conversation.
 To stream live audio, start the server, which runs the model on vLLM:
 
 ```
-uv run --extra server python -m dialog_dcn.server --model MODEL --port 8000
+uv run --extra server python -m dialog_dcn.server --port 8000
 ```
+
+On a GPU with less memory, add `--model PolyAI/Dialog-DCN-1-7B-W4A16`, which has 4-bit weights.
 
 `POST /v1/ask` answers questions about recorded audio. `/v1/stream` is a WebSocket: send the conversation so far and
 the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 times a second as the audio arrives.

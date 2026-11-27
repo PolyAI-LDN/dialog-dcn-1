@@ -5,7 +5,7 @@ in after it. Ask all your questions on one stream: each update sends them to the
 each question comes after the audio in the prompt, so they all build on the same cached audio. Start the server
 first:
 
-uv run --extra server python -m dialog_dcn.server --model MODEL --port 8000
+uv run --extra server python -m dialog_dcn.server --port 8000
 uv run python examples/streaming_questions.py
 """
 
