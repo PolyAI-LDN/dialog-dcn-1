@@ -3,6 +3,8 @@ name = "dialog-dcn"
 version = "0.1.0"
 description = "Inference code for Dialog-DCN-1, PolyAI's open-source audio decision model"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy",

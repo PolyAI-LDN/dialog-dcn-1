@@ -61,4 +61,6 @@ the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 
 
 ## Licence
 
-TBD.
+The code in this repository is licensed under Apache 2.0, in [`LICENSE`](LICENSE). The model weights on Hugging Face
+have their own licence. During early access it allows evaluation only. See the `LICENSE` file in the
+[model repository](https://huggingface.co/PolyAI/Dialog-DCN-1-7B).

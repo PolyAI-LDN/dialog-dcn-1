@@ -10,4 +10,4 @@
 
 The three VoxPopuli clips come from the same corpus, so the recording setup doesn't give away who is speaking. They
 are one item of the speaker ID set in our eval set. The PolyAI recording is released under the same licence as this
-repository (TBD).
+repository, Apache 2.0.
