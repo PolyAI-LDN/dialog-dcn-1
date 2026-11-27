@@ -119,6 +119,8 @@ class Engine:
         features.install(mel_floor)
         # The engine runs in this process: no engine process left behind when the server stops, no IPC per update.
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+        # Only logprobs are read, so skip FlashInfer's sampler: its JIT build fails when nvcc is older than torch's CUDA.
+        os.environ.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")
         from vllm import LLM  # after install(), so vLLM's processor picks up the patched feature extractor
 
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
