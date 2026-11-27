@@ -10,7 +10,7 @@ rather than hundreds. A merge only re-processes the merged audio, since nothing 
 
 import hashlib
 import os
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -131,7 +131,11 @@ class Engine:
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
         # 25 audio tokens a second, plus room for the question.
         max_model_len = max_model_len or int((max_audio_seconds + max_context_audio_seconds) * 25) + 2048
-        self.llm = LLM(
+        # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
+        # exist on the thread that warmed them up. One worker also runs calls one at a time.
+        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vllm")
+        self.llm = self._thread.submit(
+            LLM,
             model=model,
             hf_overrides={"architectures": ["Qwen2_5OmniModel"]},
             max_model_len=max_model_len,
@@ -139,9 +143,8 @@ class Engine:
             enable_prefix_caching=True,
             limit_mm_per_prompt={"audio": max_items, "image": 0, "video": 0},
             **engine_kwargs,
-        )
+        ).result()
         self.processor = AutoProcessor.from_pretrained(model)
-        self._lock = threading.Lock()
 
     def new_stream(self) -> Stream:
         return Stream(self.commit_samples, self.max_samples, self.max_merge_samples)
@@ -166,6 +169,11 @@ class Engine:
         self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
     ) -> list[dict[str, float]]:
         """`items` are every audio's items in order, with margins; the ones past the earlier audios are the last's."""
+        return self._thread.submit(self._ask_items, messages, items, questions).result()
+
+    def _ask_items(
+        self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
+    ) -> list[dict[str, float]]:
         from vllm import SamplingParams
 
         earlier = [m.audio for m in messages if m.audio is not None][:-1]
@@ -189,8 +197,7 @@ class Engine:
             )
             params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
             ids.append(q_ids)
-        with self._lock:  # one call at a time: all of an update's questions go through the engine together
-            outputs = self.llm.generate(prompts, params, use_tqdm=False)
+        outputs = self.llm.generate(prompts, params, use_tqdm=False)
         answers = []
         for q, q_ids, out in zip(questions, ids, outputs):
             lp = out.outputs[0].logprobs[0]
