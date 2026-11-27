@@ -1,6 +1,6 @@
 """HTTP and WebSocket server for Dialog-DCN-1 on vLLM.
 
-python -m dialog_dcn.server --model PATH --port 8000
+python -m dialog_dcn.server --port 8000
 
 A conversation is a list of messages {"role": "system" | "user" | "assistant", "text", "audio"}, where "audio" is a
 base64 audio file (user messages only). The questions are about the last audio.
@@ -26,6 +26,7 @@ import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
+from dialog_dcn import MODEL
 from dialog_dcn.audio import pcm16_to_float, to_model_audio
 from dialog_dcn.engine import Engine, stream_request
 from dialog_dcn.prompt import Message, Question
@@ -126,7 +127,7 @@ def create_app(engine: Engine) -> FastAPI:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", required=True, help="checkpoint folder or Hugging Face repo id")
+    p.add_argument("--model", default=MODEL, help="checkpoint folder or Hugging Face repo id (default: %(default)s)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--mel_floor", type=float, default=-7.0, help="absolute log10 mel floor")
