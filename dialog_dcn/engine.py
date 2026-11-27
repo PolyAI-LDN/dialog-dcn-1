@@ -131,8 +131,8 @@ class Engine:
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
         # 25 audio tokens a second, plus room for the question.
         max_model_len = max_model_len or int((max_audio_seconds + max_context_audio_seconds) * 25) + 2048
-        # vLLM runs on one thread of its own: quantized (Marlin) kernels keep workspaces that only exist on the thread
-        # that warmed them up. One worker also runs calls one at a time, so an update's questions go through together.
+        # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
+        # exist on the thread that warmed them up. One worker also runs calls one at a time.
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vllm")
         self.llm = self._thread.submit(
             LLM,
@@ -169,6 +169,11 @@ class Engine:
         self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
     ) -> list[dict[str, float]]:
         """`items` are every audio's items in order, with margins; the ones past the earlier audios are the last's."""
+        return self._thread.submit(self._ask_items, messages, items, questions).result()
+
+    def _ask_items(
+        self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
+    ) -> list[dict[str, float]]:
         from vllm import SamplingParams
 
         earlier = [m.audio for m in messages if m.audio is not None][:-1]
@@ -192,7 +197,7 @@ class Engine:
             )
             params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
             ids.append(q_ids)
-        outputs = self._thread.submit(self.llm.generate, prompts, params, use_tqdm=False).result()
+        outputs = self.llm.generate(prompts, params, use_tqdm=False)
         answers = []
         for q, q_ids, out in zip(questions, ids, outputs):
             lp = out.outputs[0].logprobs[0]
