@@ -27,6 +27,17 @@ too.
 
 ## Quick start
 
+Install the code with [uv](https://docs.astral.sh/uv/):
+
+```
+git clone https://github.com/PolyAI-LDN/dialog-dcn-1
+cd dialog-dcn-1
+uv sync
+```
+
+The model has 7B parameters. In bf16 it takes about 18 GB of GPU memory, and the first run downloads about 18 GB of
+weights.
+
 The model reads a conversation and answers a question about its last audio. The conversation is a list of messages:
 system prompts, the agent's turns as text, and user turns with audio. In Python, with Hugging Face transformers:
 
@@ -43,6 +54,9 @@ messages = [
 question = Question("Has the caller finished reading out their booking reference?", ["Yes.", "No."])
 print(model.ask(messages, question))  # a probability for each option
 ```
+
+Save it as `quickstart.py` in the repo folder and run `uv run python quickstart.py`. It prints something like
+`{'Yes.': 0.99, 'No.': 0.01}`.
 
 `model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. The
 [`examples/`](examples) folder has more, including asking several questions about one recording, streaming a call to
