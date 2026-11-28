@@ -68,7 +68,9 @@ To stream live audio, start the server, which runs the model on vLLM:
 uv run --extra server python -m dialog_dcn.server --port 8000
 ```
 
-On a GPU with less memory, add `--model PolyAI/Dialog-DCN-1-7B-W4A16`, which has 4-bit weights.
+By default the server runs the checkpoint with 4-bit weights, `PolyAI/Dialog-DCN-1-7B-W4A16`. It downloads about 8 GB
+and runs in about 12 GB of GPU memory. vLLM takes 85% of the GPU's memory unless you set `--gpu_memory_utilization`,
+for example to 0.3 on a 40 GB GPU. Add `--model PolyAI/Dialog-DCN-1-7B` for the bf16 weights.
 
 `POST /v1/ask` answers questions about recorded audio. `/v1/stream` is a WebSocket: send the conversation so far and
 the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 times a second as the audio arrives.
