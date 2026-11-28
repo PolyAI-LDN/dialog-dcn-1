@@ -27,6 +27,17 @@ too.
 
 ## Quick start
 
+Install the code with [uv](https://docs.astral.sh/uv/):
+
+```
+git clone https://github.com/PolyAI-LDN/dialog-dcn-1
+cd dialog-dcn-1
+uv sync
+```
+
+The model has 7B parameters. In bf16 it takes about 18 GB of GPU memory, and the first run downloads about 18 GB of
+weights.
+
 The model reads a conversation and answers a question about its last audio. The conversation is a list of messages:
 system prompts, the agent's turns as text, and user turns with audio. In Python, with Hugging Face transformers:
 
@@ -44,6 +55,9 @@ question = Question("Has the caller finished reading out their booking reference
 print(model.ask(messages, question))  # a probability for each option
 ```
 
+Save it as `quickstart.py` in the repo folder and run `uv run python quickstart.py`. It prints something like
+`{'Yes.': 0.99, 'No.': 0.01}`.
+
 `model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. The
 [`examples/`](examples) folder has more, including asking several questions about one recording, streaming a call to
 the server, and putting voice samples earlier in the conversation.
@@ -54,7 +68,9 @@ To stream live audio, start the server, which runs the model on vLLM:
 uv run --extra server python -m dialog_dcn.server --port 8000
 ```
 
-On a GPU with less memory, add `--model PolyAI/Dialog-DCN-1-7B-W4A16`, which has 4-bit weights.
+By default the server runs the checkpoint with 4-bit weights, `PolyAI/Dialog-DCN-1-7B-W4A16`. It downloads about 8 GB
+and runs in about 12 GB of GPU memory. vLLM takes 85% of the GPU's memory unless you set `--gpu_memory_utilization`,
+for example to 0.3 on a 40 GB GPU. Add `--model PolyAI/Dialog-DCN-1-7B` for the bf16 weights.
 
 `POST /v1/ask` answers questions about recorded audio. `/v1/stream` is a WebSocket: send the conversation so far and
 the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 times a second as the audio arrives.

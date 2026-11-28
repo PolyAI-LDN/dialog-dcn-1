@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from transformers import AutoProcessor
 
-from dialog_dcn import features
+from dialog_dcn import MODEL_W4A16, features
 from dialog_dcn.audio import SAMPLE_RATE
 from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
 
@@ -102,7 +102,7 @@ class Stream:
 class Engine:
     def __init__(
         self,
-        model: str,
+        model: str = MODEL_W4A16,
         *,
         mel_floor: float | None = -7.0,
         commit_seconds: float = 2.0,
