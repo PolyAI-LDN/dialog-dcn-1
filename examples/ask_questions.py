@@ -24,9 +24,9 @@ def main() -> None:
 
     messages = [Message("user", audio=load_audio(TESTDATA / "keypad-tones.wav"))]
     questions = [
-        Question("Which sequence do the keypad tones spell out?", ["6 6 8", "1 6 6 8", "6 8", "9 6 8"]),
-        Question("How many keys were pressed?", ["One.", "Two.", "Three.", "Four."]),
-        Question("Was the hash (#) key pressed?", ["Yes.", "No."]),
+        Question("What kind of sound is this?", ["Keypad tones.", "A ringback tone.", "A busy tone.", "Speech.", "Music."]),
+        Question("How many keys were pressed?", ["One.", "Two.", "Three.", "Four.", "Five."]),
+        Question("Is there background noise?", ["Yes.", "No."]),
     ]
     for q in questions:
         print(q.text, json.dumps(model.ask(messages, q), indent=2))
