@@ -162,6 +162,7 @@ class Engine:
         # vLLM rejects an audio item with more encoder tokens than this, so longer recordings go in whole-window pieces.
         max_item_tokens = self.llm.llm_engine.input_processor.mm_encoder_cache_size
         self.max_item_samples = max_item_tokens // (2 * AUDIO_TOKENS_PER_SECOND) * features.SAMPLES_PER_WINDOW
+        self.max_merge_samples = min(self.max_merge_samples, self.max_item_samples)
 
     def new_stream(self, context: list[Message] = ()) -> Stream:
         """A stream after `context`. It hears its most recent audio, up to what the context's audio leaves room for."""
@@ -171,6 +172,8 @@ class Engine:
 
     def set_context(self, stream: Stream, context: list[Message]) -> None:
         """Change the messages before a stream's audio. Drops the stream's oldest audio if the room shrinks."""
+        if sum(m.audio is not None for m in context) > self.max_context_audios:
+            raise ValueError(f"at most {self.max_context_audios} audios before the last")
         items = self._clips(context)
         room = self.max_samples - sum(len(m.audio) for m in context if m.audio is not None)
         window = room - self.commit_samples - features.MARGIN  # leaves room for the open audio after the commits

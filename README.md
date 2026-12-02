@@ -78,7 +78,8 @@ the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 
 [`dialog_dcn/server.py`](dialog_dcn/server.py) describes the messages.
 
 A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
-up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
+up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`. The Hugging Face
+transformers path above takes up to 5 minutes per clip.
 
 ## Licence
 
