@@ -76,18 +76,21 @@ def chat_messages(messages: list[Message], q: Question) -> list[dict]:
     return out
 
 
-def render(processor, messages: list[Message], q: Question, last_audio_items: int = 1) -> str:
-    """The prompt text, with the last audio split into `last_audio_items` consecutive audio items.
+def render(processor, messages: list[Message], q: Question, audio_items: list[int] | None = None) -> str:
+    """The prompt text, with each audio split into its count in `audio_items` of consecutive audio items (default 1).
 
     Consecutive items share one audio span, so the model reads them as one continuous clip. Only the last audio
     grows while streaming, and everything before it stays the same, so earlier updates' audio stays cached.
     """
     text = processor.apply_chat_template(chat_messages(messages, q), tokenize=False, add_generation_prompt=True)
     n_audio = sum(m.audio is not None for m in messages)
-    if text.count(AUDIO_TOKEN) != n_audio or n_audio == 0:
+    parts = text.split(AUDIO_TOKEN)
+    if len(parts) - 1 != n_audio or n_audio == 0:
         raise ValueError("the conversation needs at least one user message with audio")
-    head, _, tail = text.rpartition(AUDIO_TOKEN)
-    return head + AUDIO_TOKEN * last_audio_items + tail
+    counts = audio_items or [1] * n_audio
+    if len(counts) != n_audio:
+        raise ValueError(f"audio_items has {len(counts)} counts for {n_audio} audios")
+    return parts[0] + "".join(AUDIO_TOKEN * c + p for c, p in zip(counts, parts[1:]))
 
 
 def option_token_ids(tokenizer, n_options: int) -> list[int]:

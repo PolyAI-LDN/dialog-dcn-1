@@ -77,6 +77,9 @@ the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 
 [`dialog_dcn/client.py`](dialog_dcn/client.py) is a small Python client for both, and the server docstring in
 [`dialog_dcn/server.py`](dialog_dcn/server.py) describes the messages.
 
+A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
+up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
+
 ## Licence
 
 The code in this repository is licensed under Apache 2.0, in [`LICENSE`](LICENSE). The model weights on Hugging Face

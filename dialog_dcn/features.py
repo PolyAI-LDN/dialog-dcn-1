@@ -21,10 +21,6 @@ MARGIN = 2 * HOP  # covers the STFT's reach past an item edge (N_FFT // 2) in wh
 SAMPLES_PER_WINDOW = 200 * HOP  # one 2 s encoder window; pieces must be a whole number of windows to line up
 
 
-def pad_reflect(audio: np.ndarray) -> np.ndarray:
-    """A whole recording as one audio item: reflected margins on both sides."""
-    return np.pad(audio, MARGIN, mode="reflect")
-
 
 def log_mel(fe: WhisperFeatureExtractor, item: np.ndarray, floor: float | None) -> torch.Tensor:
     """Whisper log-mel of an item that carries MARGIN extra samples on each side, with those frames dropped."""

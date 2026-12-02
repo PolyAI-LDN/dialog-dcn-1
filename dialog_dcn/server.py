@@ -28,7 +28,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from dialog_dcn import MODEL_W4A16
 from dialog_dcn.audio import pcm16_to_float, to_model_audio
-from dialog_dcn.engine import Engine, stream_request
+from dialog_dcn.engine import Engine
 from dialog_dcn.prompt import Message, Question
 
 
@@ -68,11 +68,11 @@ def create_app(engine: Engine) -> FastAPI:
             questions = [Question.from_dict(q) for q in start["questions"]]
             context = _messages(start.get("messages", []))
             interval = start.get("interval_ms", 100) / 1000
+            st = engine.new_stream(context)
         except (KeyError, ValueError, TypeError, AttributeError, sf.LibsndfileError) as e:
             await ws.send_json({"type": "error", "message": f"bad start message: {e!r}"})
             await ws.close(code=1003)
             return
-        st = engine.new_stream()
         new_audio = asyncio.Event()
 
         async def receive() -> None:
@@ -99,7 +99,7 @@ def create_app(engine: Engine) -> FastAPI:
                 qs = questions
                 if st.ready:
                     # Snapshot on the event loop, so appends during the engine call can't change the items.
-                    messages, items = stream_request(context, st)
+                    messages, items = engine.stream_request(context, st)
                     probs = await asyncio.to_thread(engine.ask_items, messages, items, qs)
                     await ws.send_json(
                         {
@@ -133,7 +133,9 @@ def main() -> None:
     p.add_argument("--mel_floor", type=float, default=-7.0, help="absolute log10 mel floor")
     p.add_argument("--commit_seconds", type=float, default=2.0, help="stream piece size, a multiple of 2 s")
     p.add_argument("--max_merge_seconds", type=float, default=32.0, help="largest merged stream item; 0 never merges")
-    p.add_argument("--max_audio_seconds", type=float, default=300.0, help="how much of a stream the model hears")
+    p.add_argument(
+        "--max_audio_seconds", type=float, default=600.0, help="all the audio in one request: every clip and the stream"
+    )
     p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
     args = p.parse_args()
