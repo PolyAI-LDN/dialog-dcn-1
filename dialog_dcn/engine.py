@@ -23,6 +23,7 @@ from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_lo
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
 MERGE = 4  # pieces per merge
+AUDIO_TOKENS_PER_SECOND = 25
 
 
 def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
@@ -111,7 +112,7 @@ class Engine:
         max_context_audios: int = 8,
         max_context_audio_seconds: float = 60.0,
         gpu_memory_utilization: float = 0.85,
-        max_model_len: int | None = None,
+        max_text_tokens: int = 8192,
         **engine_kwargs,
     ):
         if commit_seconds * SAMPLE_RATE % features.SAMPLES_PER_WINDOW:
@@ -129,8 +130,8 @@ class Engine:
         self.max_context_audios = max_context_audios
         self.max_context_samples = int(max_context_audio_seconds * SAMPLE_RATE)
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
-        # 25 audio tokens a second, plus room for the question.
-        max_model_len = max_model_len or int((max_audio_seconds + max_context_audio_seconds) * 25) + 2048
+        # max_text_tokens covers every message's text and the question.
+        max_model_len = int((max_audio_seconds + max_context_audio_seconds) * AUDIO_TOKENS_PER_SECOND) + max_text_tokens
         # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
         # exist on the thread that warmed them up. One worker also runs calls one at a time.
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vllm")
@@ -175,6 +176,7 @@ class Engine:
         self, messages: list[Message], items: list[tuple[np.ndarray, str]], questions: list[Question]
     ) -> list[dict[str, float]]:
         from vllm import SamplingParams
+        from vllm.exceptions import VLLMValidationError
 
         earlier = [m.audio for m in messages if m.audio is not None][:-1]
         n_earlier = len(earlier)
@@ -197,7 +199,10 @@ class Engine:
             )
             params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
             ids.append(q_ids)
-        outputs = self.llm.generate(prompts, params, use_tqdm=False)
+        try:
+            outputs = self.llm.generate(prompts, params, use_tqdm=False)
+        except VLLMValidationError as e:  # not a ValueError, so the server would answer 500
+            raise ValueError(f"the conversation is too long; shorten the audio or the text: {e}") from e
         answers = []
         for q, q_ids, out in zip(questions, ids, outputs):
             lp = out.outputs[0].logprobs[0]
