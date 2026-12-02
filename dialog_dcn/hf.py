@@ -1,7 +1,10 @@
 """Ask Dialog-DCN-1 questions about recorded audio with plain Hugging Face transformers.
 
 python -m dialog_dcn.hf --audio examples/testdata/booking-reference.wav \
-    --question "Has the caller finished speaking?" --option "Yes." --option "No."
+    --question "Has the caller finished their turn?" \
+    --option "The caller has finished; the agent should respond." \
+    --option "The caller is still speaking or will continue." \
+    --option "Nothing for the agent to respond to."
 """
 
 import argparse
