@@ -30,29 +30,34 @@ def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
     return audio, hashlib.sha1(audio.tobytes()).hexdigest()
 
 
-def split(audio: np.ndarray, piece: int) -> list[tuple[np.ndarray, str]]:
-    """A whole recording as items of `piece` samples (a whole number of encoder windows), with margins."""
-    m = features.MARGIN
+def split(audio: np.ndarray, max_piece: int) -> list[tuple[np.ndarray, str]]:
+    """A whole recording as items with margins: one, or the fewest near-equal pieces of at most `max_piece` samples.
+
+    `max_piece` is a whole number of encoder windows, and so is every piece but the last, so the pieces encode exactly
+    like the whole recording would.
+    """
+    m, w = features.MARGIN, features.SAMPLES_PER_WINDOW
     padded = np.pad(audio, m, mode="reflect")  # reflected at the recording's ends, real audio between pieces
-    starts = list(range(0, len(audio), piece))
-    if len(starts) > 1 and len(audio) - starts[-1] < MIN_ITEM:
-        starts.pop()  # fold a tail too short for an audio token into the piece before it
-    ends = [*starts[1:], len(audio)]
-    return [_item(padded[lo : hi + 2 * m]) for lo, hi in zip(starts, ends)]
+    n = -(-len(audio) // max_piece)
+    piece = -(-len(audio) // n // w) * w if n > 1 else len(audio)
+    starts = range(0, len(audio), piece)
+    return [_item(padded[lo : min(lo + piece, len(audio)) + 2 * m]) for lo in starts]
 
 
 @dataclass
 class Stream:
-    """One live audio stream: committed items, plus the open audio after them."""
+    """One live audio stream: the messages before it, committed items, plus the open audio after them."""
 
     commit_samples: int
-    max_samples: int
+    max_samples: int  # committed audio kept; the open audio after it is at most commit_samples + MARGIN
     max_merge_samples: int
     audio: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
     start: int = 0  # index in `audio` of the first committed item (the audio before it is margin)
     committed: list[tuple[np.ndarray, str]] = field(default_factory=list)
     sizes: list[int] = field(default_factory=list)  # each committed item's samples, without margins
     total_samples: int = 0
+    context: list[Message] = field(default_factory=list)
+    context_items: list[list[tuple[np.ndarray, str]]] = field(default_factory=list)  # each context audio's items
 
     def append(self, pcm: np.ndarray) -> None:
         self.audio = np.concatenate([self.audio, pcm.astype(np.float32)])
@@ -116,7 +121,6 @@ class Engine:
         self,
         model: str = MODEL_W4A16,
         *,
-        mel_floor: float | None = -7.0,
         commit_seconds: float = 2.0,
         max_merge_seconds: float = 32.0,
         max_audio_seconds: float = 600.0,
@@ -127,7 +131,7 @@ class Engine:
     ):
         if commit_seconds * SAMPLE_RATE % features.SAMPLES_PER_WINDOW:
             raise ValueError("commit_seconds must be a multiple of 2 s, the audio encoder's window")
-        features.install(mel_floor)
+        features.install()
         # The engine runs in this process: no engine process left behind when the server stops, no IPC per update.
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
         # Only logprobs are read, so skip FlashInfer's sampler: its JIT build fails when nvcc is older than torch's CUDA.
@@ -138,8 +142,6 @@ class Engine:
         self.max_samples = int(max_audio_seconds * SAMPLE_RATE)
         self.max_merge_samples = int(max_merge_seconds * SAMPLE_RATE)
         self.max_context_audios = max_context_audios
-        self._split_cache: dict[int, tuple[np.ndarray, list[tuple[np.ndarray, str]]]] = {}
-        # Every clip is split into items of at least commit_seconds, bar its last.
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
         # max_audio_seconds covers all of a request's audio; max_text_tokens covers every message's text and the question.
         max_model_len = int(max_audio_seconds * AUDIO_TOKENS_PER_SECOND) + max_text_tokens
@@ -157,50 +159,49 @@ class Engine:
             **engine_kwargs,
         ).result()
         self.processor = AutoProcessor.from_pretrained(model)
+        # vLLM rejects an audio item with more encoder tokens than this, so longer recordings go in whole-window pieces.
+        max_item_tokens = self.llm.llm_engine.input_processor.mm_encoder_cache_size
+        self.max_item_samples = max_item_tokens // (2 * AUDIO_TOKENS_PER_SECOND) * features.SAMPLES_PER_WINDOW
 
     def new_stream(self, context: list[Message] = ()) -> Stream:
-        """A stream that hears as much of its most recent audio as the context's audio leaves room for."""
+        """A stream after `context`. It hears its most recent audio, up to what the context's audio leaves room for."""
+        stream = Stream(self.commit_samples, 0, self.max_merge_samples)
+        self.set_context(stream, context)
+        return stream
+
+    def set_context(self, stream: Stream, context: list[Message]) -> None:
+        """Change the messages before a stream's audio. Drops the stream's oldest audio if the room shrinks."""
+        items = self._clips(context)
         room = self.max_samples - sum(len(m.audio) for m in context if m.audio is not None)
-        if room < self.commit_samples:
+        window = room - self.commit_samples - features.MARGIN  # leaves room for the open audio after the commits
+        if window < self.commit_samples:
             raise ValueError(f"the messages' audio leaves no room for the stream: {self._limit()}")
-        return Stream(self.commit_samples, room, self.max_merge_samples)
+        stream.context, stream.context_items, stream.max_samples = list(context), items, window
+        stream._commit()
 
     def ask(self, messages: list[Message], questions: list[Question]) -> list[dict[str, float]]:
         """Questions about a conversation of recorded audio. The last audio is the one the questions are about."""
         return self.ask_items(messages, self._clips(messages), questions)
 
-    def ask_stream(
-        self, context: list[Message], stream: Stream, questions: list[Question]
-    ) -> list[dict[str, float]] | None:
-        """Questions about a stream's audio so far, after the context messages; None if it has less than 0.1 s."""
+    def ask_stream(self, stream: Stream, questions: list[Question]) -> list[dict[str, float]] | None:
+        """Questions about a stream's audio so far, after its context; None if it has less than 0.1 s."""
         if not stream.ready:
             return None
-        return self.ask_items(*self.stream_request(context, stream), questions)
+        return self.ask_items(*self.stream_request(stream), questions)
 
-    def stream_request(
-        self, context: list[Message], stream: Stream
-    ) -> tuple[list[Message], list[list[tuple[np.ndarray, str]]]]:
-        """The messages and each audio's items for a stream: its audio is a user message after the context."""
-        return [*context, Message("user", audio=_STREAM_PLACEHOLDER)], [*self._clips(context), stream.items()]
+    def stream_request(self, stream: Stream) -> tuple[list[Message], list[list[tuple[np.ndarray, str]]]]:
+        """The messages and each audio's items for a stream: its audio is a user message after its context."""
+        messages = [*stream.context, Message("user", audio=_STREAM_PLACEHOLDER)]
+        return messages, [*stream.context_items, stream.items()]
 
     def _clips(self, messages: list[Message]) -> list[list[tuple[np.ndarray, str]]]:
-        """Each audio's items. Recordings of any length are split into pieces that encode like the whole clip."""
+        """Each audio's items: one item, or the fewest pieces vLLM accepts for a longer recording."""
         audios = [m.audio for m in messages if m.audio is not None]
         if any(len(a) < MIN_AUDIO for a in audios):
             raise ValueError("each audio must be at least 0.1 s long")
         if sum(map(len, audios)) > self.max_samples:
             raise ValueError(self._limit())
-        out = []
-        for a in audios:
-            # Keyed by identity, so a stream's context audio is split and hashed once, not on every update.
-            hit = self._split_cache.get(id(a))
-            if hit is None or hit[0] is not a:
-                hit = (a, split(a, max(self.max_merge_samples, self.commit_samples)))
-                self._split_cache[id(a)] = hit
-                while len(self._split_cache) > 64:
-                    self._split_cache.pop(next(iter(self._split_cache)))
-            out.append(hit[1])
-        return out
+        return [split(a, self.max_item_samples) for a in audios]
 
     def _limit(self) -> str:
         return f"at most {self.max_samples / SAMPLE_RATE:.0f} s of audio in all (max_audio_seconds)"

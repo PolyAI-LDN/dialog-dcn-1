@@ -66,9 +66,8 @@ def create_app(engine: Engine) -> FastAPI:
         try:
             start = await ws.receive_json()
             questions = [Question.from_dict(q) for q in start["questions"]]
-            context = _messages(start.get("messages", []))
             interval = start.get("interval_ms", 100) / 1000
-            st = engine.new_stream(context)
+            st = engine.new_stream(_messages(start.get("messages", [])))
         except (KeyError, ValueError, TypeError, AttributeError, sf.LibsndfileError) as e:
             await ws.send_json({"type": "error", "message": f"bad start message: {e!r}"})
             await ws.close(code=1003)
@@ -76,7 +75,7 @@ def create_app(engine: Engine) -> FastAPI:
         new_audio = asyncio.Event()
 
         async def receive() -> None:
-            nonlocal questions, context
+            nonlocal questions
             while True:
                 msg = await ws.receive()
                 if msg["type"] == "websocket.disconnect":
@@ -89,7 +88,11 @@ def create_app(engine: Engine) -> FastAPI:
                     if data.get("type") == "questions":
                         questions = [Question.from_dict(q) for q in data["questions"]]
                     elif data.get("type") == "messages":
-                        context = _messages(data["messages"])
+                        try:
+                            engine.set_context(st, _messages(data["messages"]))
+                        except (KeyError, ValueError, TypeError, AttributeError, sf.LibsndfileError) as e:
+                            # The stream carries on with its previous messages.
+                            await ws.send_json({"type": "error", "message": f"bad messages: {e!r}"})
 
         async def answer() -> None:
             while True:
@@ -99,7 +102,7 @@ def create_app(engine: Engine) -> FastAPI:
                 qs = questions
                 if st.ready:
                     # Snapshot on the event loop, so appends during the engine call can't change the items.
-                    messages, items = engine.stream_request(context, st)
+                    messages, items = engine.stream_request(st)
                     probs = await asyncio.to_thread(engine.ask_items, messages, items, qs)
                     await ws.send_json(
                         {
@@ -130,7 +133,6 @@ def main() -> None:
     p.add_argument("--model", default=MODEL_W4A16, help="checkpoint folder or Hugging Face repo id (default: %(default)s)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--mel_floor", type=float, default=-7.0, help="absolute log10 mel floor")
     p.add_argument("--commit_seconds", type=float, default=2.0, help="stream piece size, a multiple of 2 s")
     p.add_argument("--max_merge_seconds", type=float, default=32.0, help="largest merged stream item; 0 never merges")
     p.add_argument(
@@ -141,7 +143,6 @@ def main() -> None:
     args = p.parse_args()
     engine = Engine(
         args.model,
-        mel_floor=args.mel_floor,
         commit_seconds=args.commit_seconds,
         max_merge_seconds=args.max_merge_seconds,
         max_audio_seconds=args.max_audio_seconds,
