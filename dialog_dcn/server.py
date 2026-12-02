@@ -134,6 +134,7 @@ def main() -> None:
     p.add_argument("--commit_seconds", type=float, default=2.0, help="stream piece size, a multiple of 2 s")
     p.add_argument("--max_merge_seconds", type=float, default=32.0, help="largest merged stream item; 0 never merges")
     p.add_argument("--max_audio_seconds", type=float, default=300.0, help="how much of a stream the model hears")
+    p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
     args = p.parse_args()
     engine = Engine(
@@ -142,6 +143,7 @@ def main() -> None:
         commit_seconds=args.commit_seconds,
         max_merge_seconds=args.max_merge_seconds,
         max_audio_seconds=args.max_audio_seconds,
+        max_text_tokens=args.max_text_tokens,
         gpu_memory_utilization=args.gpu_memory_utilization,
     )
     uvicorn.run(create_app(engine), host=args.host, port=args.port)
