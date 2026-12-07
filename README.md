@@ -4,7 +4,7 @@ Dialog-DCN-1 is PolyAI's family of open-weight audio decision models. They answe
 audio, such as a phone call, from the audio itself. You can ask about a recording, or keep asking while a live call
 streams in.
 
-[Weights on Hugging Face](https://huggingface.co/PolyAI/Dialog-DCN-1-7B) · [Landing page](https://poly.ai/dialog-dcn-1)
+[Weights on Hugging Face](https://huggingface.co/collections/PolyAI/dialog-dcn-1-6b17202d7673b011a1c72912) · [Landing page](https://poly.ai/dialog-dcn-1)
 
 ## What it was trained on
 
