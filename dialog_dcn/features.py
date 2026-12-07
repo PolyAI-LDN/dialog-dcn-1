@@ -1,11 +1,11 @@
-"""Log-mel features that come out the same whether audio is sent as one clip or as consecutive pieces.
+"""Whisper log-mel features for the 7B and 30B that come out the same whether audio is sent whole or in pieces.
 
-The Qwen2.5-Omni audio encoder works in fixed 2 s windows that never look across each other, so audio sent in
-pieces encodes exactly like the whole clip, as long as each piece's features match the whole clip's. Whisper's
-stock feature extractor breaks that in two ways, and the server fixes both:
+Their audio encoders work in fixed windows (2 s on the 7B, 8 s on the 30B) that never look across each other, so
+pieces that start on window boundaries encode exactly like the whole clip, as long as each piece's features match the
+whole clip's. Whisper's stock feature extractor breaks that in two ways, and the server fixes both:
 
 - Its floor is each item's loudest value minus 8, so the same audio gets different features in a different item.
-  The server uses one absolute floor, MEL_FLOOR, instead.
+  The server uses one absolute floor, MEL_FLOOR, which is also what the models expect.
 - Its STFT pads each item's edges by reflection, so frames near an edge differ from the same frames inside a longer
   clip. Every audio item the server sends to vLLM carries MARGIN samples of real audio on each side, and the frames
   those samples add are dropped. At the true start and end of a recording the margin is reflected audio, which
@@ -18,25 +18,37 @@ from transformers import BatchFeature, WhisperFeatureExtractor
 
 N_FFT, HOP = 400, 160
 MARGIN = 2 * HOP  # covers the STFT's reach past an item edge (N_FFT // 2) in whole frames
-SAMPLES_PER_WINDOW = 200 * HOP  # one 2 s encoder window; pieces must be a whole number of windows to line up
 MEL_FLOOR = -7.0  # absolute log10 mel floor
 
 
-def log_mel(fe: WhisperFeatureExtractor, item: np.ndarray) -> torch.Tensor:
-    """Whisper log-mel of an item that carries MARGIN extra samples on each side, with those frames dropped."""
+def cut(audio: np.ndarray, lo: int, hi: int) -> np.ndarray:
+    """The item for audio[lo:hi]: MARGIN samples on each side, reflected past either end of `audio`."""
+    x = audio[max(lo - MARGIN, 0) : hi + MARGIN]
+    before = MARGIN - min(lo, MARGIN)
+    after = hi + MARGIN - min(hi + MARGIN, len(audio))
+    return np.pad(x, (before, after), mode="reflect") if before or after else x
+
+
+def log_mel(fe: WhisperFeatureExtractor, item: np.ndarray, margin: int = MARGIN) -> torch.Tensor:
+    """Whisper log-mel of an item that carries `margin` extra samples on each side, with those frames dropped."""
     x = torch.from_numpy(np.asarray(item, dtype=np.float32))
     stft = torch.stft(x, N_FFT, HOP, window=torch.hann_window(N_FFT), return_complex=True)
     mel = torch.from_numpy(fe.mel_filters).float().T @ (stft[..., :-1].abs() ** 2)
-    log_spec = torch.clamp(mel, min=1e-10).log10()[:, MARGIN // HOP : -(MARGIN // HOP)]
+    drop = margin // HOP
+    log_spec = torch.clamp(mel, min=1e-10).log10()[:, drop : mel.shape[1] - drop]
     return (torch.clamp(log_spec, min=MEL_FLOOR) + 4.0) / 4.0
 
 
-def install() -> None:
-    """Make every WhisperFeatureExtractor in this process expect margins and use MEL_FLOOR."""
+def install(margin: int = MARGIN) -> None:
+    """Make every WhisperFeatureExtractor in this process use MEL_FLOOR, and expect `margin` samples on each side."""
+    installed = getattr(WhisperFeatureExtractor, "_dialog_dcn_margin", None)
+    if installed not in (None, margin):
+        raise RuntimeError("the vLLM engine and HFModel need different Whisper features; use one per process")
+    WhisperFeatureExtractor._dialog_dcn_margin = margin
 
     def call(self, raw_speech, return_tensors=None, **_kwargs) -> BatchFeature:
         items = raw_speech if isinstance(raw_speech, (list, tuple)) else [raw_speech]
-        feats = [log_mel(self, np.asarray(a).reshape(-1)) for a in items]
+        feats = [log_mel(self, np.asarray(a).reshape(-1), margin) for a in items]
         n = max(f.shape[1] for f in feats)
         input_features = torch.zeros(len(feats), feats[0].shape[0], n)
         attention_mask = torch.zeros(len(feats), n, dtype=torch.int32)

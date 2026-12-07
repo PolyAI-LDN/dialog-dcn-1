@@ -1,8 +1,9 @@
 """Dialog-DCN-1 on an in-process vLLM engine, for recordings and for live audio streams.
 
-A stream's audio is committed in pieces (2 s by default) once 20 ms of audio follows each piece. A committed piece
-never changes, so its content hash lets vLLM reuse its features, its audio encoding and its place in the prefix cache
-on every later update. Each update only processes the audio since the last commit.
+A stream's audio is committed in pieces (2 s by default on the 7B, 8 s on the 30B and E4B) once enough audio follows
+each piece for it to encode as it would in the whole stream (models.py). A committed piece never changes, so its
+content hash lets vLLM reuse its features, its audio encoding and its place in the prefix cache on every later update.
+Each update only processes the audio since the last commit.
 
 The newest four pieces of the same length merge into one, up to 32 s, so a long stream stays a few audio items
 rather than hundreds. A merge only re-processes the merged audio, since nothing after it is cached yet.
@@ -10,38 +11,40 @@ rather than hundreds. A merge only re-processes the merged audio, since nothing 
 
 import hashlib
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
 from transformers import AutoProcessor
 
-from dialog_dcn import MODEL_W4A16, features
+from dialog_dcn import MODEL_W4A16, features, gemma, qwen3
 from dialog_dcn.audio import SAMPLE_RATE
+from dialog_dcn.models import FAMILIES, family
 from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
 MERGE = 4  # pieces per merge
-AUDIO_TOKENS_PER_SECOND = 25
+
+Cut = Callable[[np.ndarray, int, int], np.ndarray]  # the item for audio[lo:hi], with the audio around it it needs
+Item = tuple[np.ndarray, str]
 
 
-def _item(audio: np.ndarray) -> tuple[np.ndarray, str]:
+def _item(audio: np.ndarray) -> Item:
+    audio = audio.copy()  # a view would keep the stream's whole buffer from that moment alive
     return audio, hashlib.sha1(audio.tobytes()).hexdigest()
 
 
-def split(audio: np.ndarray, max_piece: int) -> list[tuple[np.ndarray, str]]:
-    """A whole recording as items with margins: one, or the fewest near-equal pieces of at most `max_piece` samples.
+def split(audio: np.ndarray, max_piece: int, cut: Cut, window: int) -> list[Item]:
+    """A whole recording as one item, or the fewest near-equal pieces of at most `max_piece` samples.
 
     `max_piece` is a whole number of encoder windows, and so is every piece but the last, so the pieces encode exactly
     like the whole recording would.
     """
-    m, w = features.MARGIN, features.SAMPLES_PER_WINDOW
-    padded = np.pad(audio, m, mode="reflect")  # reflected at the recording's ends, real audio between pieces
     n = -(-len(audio) // max_piece)
-    piece = -(-len(audio) // n // w) * w if n > 1 else len(audio)
-    starts = range(0, len(audio), piece)
-    return [_item(padded[lo : min(lo + piece, len(audio)) + 2 * m]) for lo in starts]
+    piece = -(-len(audio) // n // window) * window if n > 1 else len(audio)
+    return [_item(cut(audio, lo, min(lo + piece, len(audio)))) for lo in range(0, len(audio), piece)]
 
 
 @dataclass
@@ -49,36 +52,31 @@ class Stream:
     """One live audio stream: the messages before it, committed items, plus the open audio after them."""
 
     commit_samples: int
-    max_samples: int  # committed audio kept; the open audio after it is at most commit_samples + MARGIN
+    max_samples: int  # committed audio kept; the open audio after it is at most commit_samples + after
     max_merge_samples: int
+    cut: Cut
+    before: int  # audio kept before the first committed piece, for the items after it
+    after: int  # audio a piece needs after it before it's committed
     audio: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
-    start: int = 0  # index in `audio` of the first committed item (the audio before it is margin)
-    committed: list[tuple[np.ndarray, str]] = field(default_factory=list)
-    sizes: list[int] = field(default_factory=list)  # each committed item's samples, without margins
+    start: int = 0  # index in `audio` of the first committed item (the audio before it is context)
+    committed: list[Item] = field(default_factory=list)
+    sizes: list[int] = field(default_factory=list)  # each committed item's samples, without context
     total_samples: int = 0
     context: list[Message] = field(default_factory=list)
-    context_items: list[list[tuple[np.ndarray, str]]] = field(default_factory=list)  # each context audio's items
+    context_items: list[list[Item]] = field(default_factory=list)  # each context audio's items
 
     def append(self, pcm: np.ndarray) -> None:
         self.audio = np.concatenate([self.audio, pcm.astype(np.float32)])
         self.total_samples += len(pcm)
         self._commit()
 
-    def _build(self, lo: int, hi: int) -> tuple[np.ndarray, str]:
-        """The item for audio[lo:hi], with margins; reflected before the stream's first sample."""
-        m = features.MARGIN
-        piece = self.audio[lo : hi + m]
-        if lo >= m:
-            return _item(np.concatenate([self.audio[lo - m : lo], piece]))
-        return _item(np.pad(piece, (m, 0), mode="reflect"))
-
     def _commit(self) -> None:
         while True:
             lo = self.start + sum(self.sizes)
             hi = lo + self.commit_samples
-            if hi + features.MARGIN > len(self.audio):
+            if hi + self.after > len(self.audio):
                 break
-            self.committed.append(self._build(lo, hi))
+            self.committed.append(_item(self.cut(self.audio, lo, hi)))
             self.sizes.append(self.commit_samples)
             while (
                 len(self.sizes) >= MERGE
@@ -87,7 +85,7 @@ class Stream:
                 and MERGE * self.sizes[-1] <= min(self.max_merge_samples, self.max_samples // 4)
             ):
                 size = MERGE * self.sizes[-1]
-                self.committed[-MERGE:] = [self._build(hi - size, hi)]
+                self.committed[-MERGE:] = [_item(self.cut(self.audio, hi - size, hi))]
                 self.sizes[-MERGE:] = [size]
         # Past the cap, drop at least a quarter of it from the oldest end at once, so the prefix cache breaks rarely.
         if sum(self.sizes) > self.max_samples:
@@ -95,21 +93,15 @@ class Stream:
             while self.sizes and (dropped < self.max_samples // 4 or sum(self.sizes) > self.max_samples):
                 dropped += self.sizes.pop(0)
                 self.committed.pop(0)
-            cut = self.start + dropped - features.MARGIN
-            self.audio, self.start = self.audio[cut:], features.MARGIN
+            keep = max(self.start + dropped - self.before, 0)
+            self.audio, self.start = self.audio[keep:], self.start + dropped - keep
 
-    def items(self) -> list[tuple[np.ndarray, str]]:
-        """Committed items plus the open tail, each with margins. Together they encode like the whole window."""
-        m = features.MARGIN
+    def items(self) -> list[Item]:
+        """Committed items plus the open tail. Together they encode like the whole window."""
         lo = self.start + sum(self.sizes)
-        tail = self.audio[lo:]
-        if len(tail) < MIN_ITEM:  # too short for an audio token yet
+        if len(self.audio) - lo < MIN_ITEM:  # too short for an audio token yet
             return list(self.committed)
-        # Reflected margins where there is no audio yet, matching the stock centred STFT at a recording's ends.
-        item = np.pad(tail, (0 if lo >= m else m, m), mode="reflect")
-        if lo >= m:
-            item = np.concatenate([self.audio[lo - m : lo], item])
-        return [*self.committed, _item(item)]
+        return [*self.committed, _item(self.cut(self.audio, lo, len(self.audio)))]
 
     @property
     def ready(self) -> bool:
@@ -121,7 +113,7 @@ class Engine:
         self,
         model: str = MODEL_W4A16,
         *,
-        commit_seconds: float = 2.0,
+        commit_seconds: float | None = None,
         max_merge_seconds: float = 32.0,
         max_audio_seconds: float = 600.0,
         max_context_audios: int = 8,
@@ -129,13 +121,26 @@ class Engine:
         max_text_tokens: int = 8192,
         **engine_kwargs,
     ):
-        if commit_seconds * SAMPLE_RATE % features.SAMPLES_PER_WINDOW:
-            raise ValueError("commit_seconds must be a multiple of 2 s, the audio encoder's window")
-        features.install()
+        """`commit_seconds` defaults to 2 s on the 7B and 8 s on the 30B and E4B."""
+        self.family = fam = family(model)
+        commit_seconds = commit_seconds or fam.commit_seconds
+        if commit_seconds * SAMPLE_RATE % fam.window_samples:
+            raise ValueError(f"commit_seconds must be a multiple of {fam.window_samples / SAMPLE_RATE:g} s")
+        if fam.whisper:
+            features.install()
+            self.cut, self.before, self.after, self.span = features.cut, features.MARGIN, features.MARGIN, ("", "")
+            extra_tokens = 0
+        else:
+            self.cut, self.before, self.after, self.span = gemma.cut, gemma.CONTEXT, gemma.TOKEN, gemma.SPAN
+            extra_tokens = (gemma.CONTEXT + gemma.TOKEN) // gemma.TOKEN
         # The engine runs in this process: no engine process left behind when the server stops, no IPC per update.
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
         # Only logprobs are read, so skip FlashInfer's sampler: its JIT build fails when nvcc is older than torch's CUDA.
         os.environ.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")
+        if fam is FAMILIES["qwen3_omni_moe"]:
+            qwen3.install()
+        elif not fam.whisper:
+            gemma.install()
         from vllm import LLM  # after install(), so vLLM's processor picks up the patched feature extractor
 
         self.commit_samples = int(commit_seconds * SAMPLE_RATE)
@@ -144,14 +149,17 @@ class Engine:
         self.max_context_audios = max_context_audios
         max_items = int(max_audio_seconds // commit_seconds) + 2 + max_context_audios
         # max_audio_seconds covers all of a request's audio; max_text_tokens covers every message's text and the question.
-        max_model_len = int(max_audio_seconds * AUDIO_TOKENS_PER_SECOND) + max_text_tokens
+        max_audio_tokens = int(max_audio_seconds * fam.tokens_per_second)
+        max_model_len = max_audio_tokens + max_text_tokens
+        if not fam.whisper:  # vLLM keeps at most the processor's audio_seq_length tokens (30 s) of a Gemma 4 item
+            engine_kwargs.setdefault("mm_processor_kwargs", {}).setdefault("audio_seq_length", max_audio_tokens + 1)
         # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
         # exist on the thread that warmed them up. One worker also runs calls one at a time.
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vllm")
         self.llm = self._thread.submit(
             LLM,
             model=model,
-            hf_overrides={"architectures": ["Qwen2_5OmniModel"]},
+            hf_overrides={"architectures": [fam.vllm_architecture]} if fam.vllm_architecture else None,
             max_model_len=max_model_len,
             gpu_memory_utilization=gpu_memory_utilization,
             enable_prefix_caching=True,
@@ -160,13 +168,13 @@ class Engine:
         ).result()
         self.processor = AutoProcessor.from_pretrained(model)
         # vLLM rejects an audio item with more encoder tokens than this, so longer recordings go in whole-window pieces.
-        max_item_tokens = self.llm.llm_engine.input_processor.mm_encoder_cache_size
-        self.max_item_samples = max_item_tokens // (2 * AUDIO_TOKENS_PER_SECOND) * features.SAMPLES_PER_WINDOW
+        max_item_tokens = self.llm.llm_engine.input_processor.mm_encoder_cache_size - extra_tokens
+        self.max_item_samples = max_item_tokens // fam.tokens_per_window * fam.window_samples
         self.max_merge_samples = min(self.max_merge_samples, self.max_item_samples)
 
     def new_stream(self, context: list[Message] = ()) -> Stream:
         """A stream after `context`. It hears its most recent audio, up to what the context's audio leaves room for."""
-        stream = Stream(self.commit_samples, 0, self.max_merge_samples)
+        stream = Stream(self.commit_samples, 0, self.max_merge_samples, self.cut, self.before, self.after)
         self.set_context(stream, context)
         return stream
 
@@ -176,7 +184,7 @@ class Engine:
             raise ValueError(f"at most {self.max_context_audios} audios before the last")
         items = self._clips(context)
         room = self.max_samples - sum(len(m.audio) for m in context if m.audio is not None)
-        window = room - self.commit_samples - features.MARGIN  # leaves room for the open audio after the commits
+        window = room - self.commit_samples - self.after  # leaves room for the open audio after the commits
         if window < self.commit_samples:
             raise ValueError(f"the messages' audio leaves no room for the stream: {self._limit()}")
         stream.context, stream.context_items, stream.max_samples = list(context), items, window
@@ -192,31 +200,31 @@ class Engine:
             return None
         return self.ask_items(*self.stream_request(stream), questions)
 
-    def stream_request(self, stream: Stream) -> tuple[list[Message], list[list[tuple[np.ndarray, str]]]]:
+    def stream_request(self, stream: Stream) -> tuple[list[Message], list[list[Item]]]:
         """The messages and each audio's items for a stream: its audio is a user message after its context."""
         messages = [*stream.context, Message("user", audio=_STREAM_PLACEHOLDER)]
         return messages, [*stream.context_items, stream.items()]
 
-    def _clips(self, messages: list[Message]) -> list[list[tuple[np.ndarray, str]]]:
+    def _clips(self, messages: list[Message]) -> list[list[Item]]:
         """Each audio's items: one item, or the fewest pieces vLLM accepts for a longer recording."""
         audios = [m.audio for m in messages if m.audio is not None]
         if any(len(a) < MIN_AUDIO for a in audios):
             raise ValueError("each audio must be at least 0.1 s long")
         if sum(map(len, audios)) > self.max_samples:
             raise ValueError(self._limit())
-        return [split(a, self.max_item_samples) for a in audios]
+        return [split(a, self.max_item_samples, self.cut, self.family.window_samples) for a in audios]
 
     def _limit(self) -> str:
         return f"at most {self.max_samples / SAMPLE_RATE:.0f} s of audio in all (max_audio_seconds)"
 
     def ask_items(
-        self, messages: list[Message], items: list[list[tuple[np.ndarray, str]]], questions: list[Question]
+        self, messages: list[Message], items: list[list[Item]], questions: list[Question]
     ) -> list[dict[str, float]]:
-        """`items` are each audio's items in order, with margins."""
+        """`items` are each audio's items in order, each made by the engine's `cut` (as `split` and `Stream` do)."""
         return self._thread.submit(self._ask_items, messages, items, questions).result()
 
     def _ask_items(
-        self, messages: list[Message], items: list[list[tuple[np.ndarray, str]]], questions: list[Question]
+        self, messages: list[Message], items: list[list[Item]], questions: list[Question]
     ) -> list[dict[str, float]]:
         from vllm import SamplingParams
         from vllm.exceptions import VLLMValidationError
@@ -224,16 +232,15 @@ class Engine:
         if len(items) - 1 > self.max_context_audios:
             raise ValueError(f"at most {self.max_context_audios} audios before the last")
         flat = [it for audio_items in items for it in audio_items]
-        if sum(len(a) - 2 * features.MARGIN for a, _ in flat) > self.max_samples:
-            raise ValueError(self._limit())
         audio = [(a, SAMPLE_RATE) for a, _ in flat]
         uuids = [u for _, u in flat]
+        counts = [len(i) for i in items]
         prompts, params, ids = [], [], []
         for q in questions:
             q_ids = option_token_ids(self.processor.tokenizer, len(q.options))
             prompts.append(
                 {
-                    "prompt": render(self.processor, messages, q, audio_items=[len(i) for i in items]),
+                    "prompt": render(self.processor, messages, q, audio_items=counts, span=self.span),
                     "multi_modal_data": {"audio": audio},
                     "multi_modal_uuids": {"audio": uuids},
                 }
