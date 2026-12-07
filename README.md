@@ -102,6 +102,6 @@ E4B.
 
 ## Licence
 
-The code in this repository is licensed under Apache 2.0, in [`LICENSE`](LICENSE). The model weights on Hugging Face
-have their own licence. During early access it allows evaluation only. See the `LICENSE` file in the
-[model repository](https://huggingface.co/PolyAI/Dialog-DCN-1-7B).
+The code in this repository and the model weights on Hugging Face are licensed under Apache 2.0. The code's licence is
+in [`LICENSE`](LICENSE). Each model repository has the same `LICENSE`, and a `NOTICE` naming the base model it was
+built from.
