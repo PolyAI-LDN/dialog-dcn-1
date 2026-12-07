@@ -82,8 +82,9 @@ up to whatever the earlier clips leave of those 10 minutes. To allow more, set `
 
 ## Model sizes
 
-Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). Pass the repo id as `--model` to
-the server or as the first argument to `HFModel`.
+Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). We recommend the 4-bit weights on
+vLLM. They take far less GPU memory, and we don't expect any drop in accuracy from them. Pass the repo id as `--model`
+to the server or as the first argument to `HFModel`.
 
 | Model | bf16 | 4-bit | GPU memory for the 4-bit weights on vLLM |
 | --- | --- | --- | --- |
