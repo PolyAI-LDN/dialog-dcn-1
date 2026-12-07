@@ -40,8 +40,8 @@ def cut(audio: np.ndarray, lo: int, hi: int) -> np.ndarray:
     """The item for audio[lo:hi] (lo on a token boundary): up to CONTEXT samples before it and one token after it."""
     start = max(lo - CONTEXT, 0)
     end = hi + TOKEN if hi + TOKEN <= len(audio) else hi
-    lead, trail = (lo - start) // TOKEN, (end - hi) // TOKEN
-    return with_header(audio[start:end], lead, trail) if lead or trail else audio[start:end]
+    # Always with a header, even (0, 0), so a recording's own first samples are never read as one.
+    return with_header(audio[start:end], (lo - start) // TOKEN, (end - hi) // TOKEN)
 
 
 def install() -> None:
@@ -70,7 +70,7 @@ def install() -> None:
         for i in range(items.get_count()):
             lead, trail, body = split_header(items.get(i))
             total = self.info._compute_audio_num_tokens(len(body), sampling_rate, hf_processor.audio_seq_length)
-            if lead + trail >= total:
+            if lead < 0 or trail < 0 or lead + trail >= total:
                 raise ValueError(f"an audio item has {total} tokens and cannot drop {lead} before and {trail} after")
             context.append((lead, trail, total - lead - trail))
             bodies.append(body)

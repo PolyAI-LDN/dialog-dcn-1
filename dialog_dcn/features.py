@@ -41,6 +41,10 @@ def log_mel(fe: WhisperFeatureExtractor, item: np.ndarray, margin: int = MARGIN)
 
 def install(margin: int = MARGIN) -> None:
     """Make every WhisperFeatureExtractor in this process use MEL_FLOOR, and expect `margin` samples on each side."""
+    installed = getattr(WhisperFeatureExtractor, "_dialog_dcn_margin", None)
+    if installed not in (None, margin):
+        raise RuntimeError("the vLLM engine and HFModel need different Whisper features; use one per process")
+    WhisperFeatureExtractor._dialog_dcn_margin = margin
 
     def call(self, raw_speech, return_tensors=None, **_kwargs) -> BatchFeature:
         items = raw_speech if isinstance(raw_speech, (list, tuple)) else [raw_speech]

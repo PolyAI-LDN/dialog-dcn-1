@@ -32,6 +32,7 @@ Item = tuple[np.ndarray, str]
 
 
 def _item(audio: np.ndarray) -> Item:
+    audio = audio.copy()  # a view would keep the stream's whole buffer from that moment alive
     return audio, hashlib.sha1(audio.tobytes()).hexdigest()
 
 
@@ -92,8 +93,8 @@ class Stream:
             while self.sizes and (dropped < self.max_samples // 4 or sum(self.sizes) > self.max_samples):
                 dropped += self.sizes.pop(0)
                 self.committed.pop(0)
-            keep = self.start + dropped - self.before
-            self.audio, self.start = self.audio[keep:], self.before
+            keep = max(self.start + dropped - self.before, 0)
+            self.audio, self.start = self.audio[keep:], self.start + dropped - keep
 
     def items(self) -> list[Item]:
         """Committed items plus the open tail. Together they encode like the whole window."""
@@ -150,7 +151,7 @@ class Engine:
         # max_audio_seconds covers all of a request's audio; max_text_tokens covers every message's text and the question.
         max_audio_tokens = int(max_audio_seconds * fam.tokens_per_second)
         max_model_len = max_audio_tokens + max_text_tokens
-        if not fam.whisper:  # vLLM cuts a Gemma 4 audio item at the processor's audio_seq_length tokens (30 s)
+        if not fam.whisper:  # vLLM keeps at most the processor's audio_seq_length tokens (30 s) of a Gemma 4 item
             engine_kwargs.setdefault("mm_processor_kwargs", {}).setdefault("audio_seq_length", max_audio_tokens + 1)
         # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
         # exist on the thread that warmed them up. One worker also runs calls one at a time.

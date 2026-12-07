@@ -96,8 +96,8 @@ the E4B and 70 GB for the 30B. The Hugging Face transformers path loads the 30B'
 the 70 GB either way.
 
 The server processes each stretch of a stream's audio once, so an update takes about the same time however long the
-stream has run. On an A100 with the 4-bit weights, an update takes about 55 ms on the 7B, 60 ms on the 30B and 135 ms
-on the E4B.
+stream has run. On an A100 with the 4-bit weights, an update takes about 60 ms on the 7B and 30B and 135 ms on the
+E4B.
 
 ## Licence
 
