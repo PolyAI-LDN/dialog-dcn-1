@@ -78,8 +78,26 @@ the questions, then 16 kHz 16-bit PCM audio, and it sends back answers about 10 
 [`dialog_dcn/server.py`](dialog_dcn/server.py) describes the messages.
 
 A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
-up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`. The Hugging Face
-transformers path above takes up to 5 minutes per clip.
+up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
+
+## Model sizes
+
+Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). Pass the repo id as `--model` to
+the server or as the first argument to `HFModel`.
+
+| Model | bf16 | 4-bit | GPU memory for the 4-bit weights on vLLM |
+| --- | --- | --- | --- |
+| 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 7 GB |
+| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | 19 GB |
+| E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 10 GB |
+
+vLLM needs room for the conversation on top of the weights. The bf16 weights take about 18 GB for the 7B, 17 GB for
+the E4B and 70 GB for the 30B. The Hugging Face transformers path loads the 30B's 4-bit weights as bf16, so it needs
+the 70 GB either way.
+
+The server processes each stretch of a stream's audio once, so an update takes about the same time however long the
+stream has run. On an A100 with the 4-bit weights, an update takes about 55 ms on the 7B, 60 ms on the 30B and 135 ms
+on the E4B.
 
 ## Licence
 

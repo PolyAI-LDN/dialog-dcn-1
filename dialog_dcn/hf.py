@@ -11,17 +11,23 @@ import argparse
 import json
 
 import torch
-from transformers import AutoProcessor, Qwen2_5OmniThinkerForConditionalGeneration
+import transformers
+from transformers import AutoProcessor
 
-from dialog_dcn import MODEL
+from dialog_dcn import MODEL, features
 from dialog_dcn.audio import SAMPLE_RATE, load_audio
+from dialog_dcn.models import family
 from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
 
 
 class HFModel:
     def __init__(self, path: str = MODEL, device: str = "cuda", dtype: torch.dtype = torch.bfloat16):
+        fam = family(path)
+        if fam.whisper:
+            features.install(margin=0)
         self.processor = AutoProcessor.from_pretrained(path)
-        self.model = Qwen2_5OmniThinkerForConditionalGeneration.from_pretrained(path, dtype=dtype).to(device).eval()
+        model_class = getattr(transformers, fam.hf_class)
+        self.model = model_class.from_pretrained(path, dtype=dtype).to(device).eval()
         self.device = device
 
     def prompt(self, messages: list[Message], question: Question) -> str:
@@ -36,6 +42,8 @@ class HFModel:
             audio=[m.audio for m in messages if m.audio is not None],
             sampling_rate=SAMPLE_RATE,
             return_tensors="pt",
+            text_kwargs={"add_special_tokens": False},  # the chat template writes them
+            audio_kwargs={"truncation": False},
         ).to(self.device)
         logits = self.model(**inputs).logits[0, -1].float()
         ids = option_token_ids(self.processor.tokenizer, len(question.options))

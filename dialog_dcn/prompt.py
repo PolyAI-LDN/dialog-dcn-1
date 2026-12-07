@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-AUDIO_TOKEN = "<|AUDIO|>"
 # Option labels, up to 86 options. The answer is read from one token, so each label must be a single token.
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzαβγδεζηθικλμνξοπρστυφχψω0123456789"
 ROLES = ("system", "user", "assistant")
@@ -76,21 +75,25 @@ def chat_messages(messages: list[Message], q: Question) -> list[dict]:
     return out
 
 
-def render(processor, messages: list[Message], q: Question, audio_items: list[int] | None = None) -> str:
+def render(
+    processor, messages: list[Message], q: Question, audio_items: list[int] | None = None, span=("", "")
+) -> str:
     """The prompt text, with each audio split into its count in `audio_items` of consecutive audio items (default 1).
 
     Consecutive items share one audio span, so the model reads them as one continuous clip. Only the last audio
-    grows while streaming, and everything before it stays the same, so earlier updates' audio stays cached.
+    grows while streaming, and everything before it stays the same, so earlier updates' audio stays cached. `span`
+    is written around each audio's items, for a template that leaves it to the processor.
     """
     text = processor.apply_chat_template(chat_messages(messages, q), tokenize=False, add_generation_prompt=True)
     n_audio = sum(m.audio is not None for m in messages)
-    parts = text.split(AUDIO_TOKEN)
+    token = processor.audio_token
+    parts = text.split(token)
     if len(parts) - 1 != n_audio or n_audio == 0:
         raise ValueError("the conversation needs at least one user message with audio")
     counts = audio_items or [1] * n_audio
     if len(counts) != n_audio:
         raise ValueError(f"audio_items has {len(counts)} counts for {n_audio} audios")
-    return parts[0] + "".join(AUDIO_TOKEN * c + p for c, p in zip(counts, parts[1:]))
+    return parts[0] + "".join(span[0] + token * c + span[1] + p for c, p in zip(counts, parts[1:]))
 
 
 def option_token_ids(tokenizer, n_options: int) -> list[int]:
