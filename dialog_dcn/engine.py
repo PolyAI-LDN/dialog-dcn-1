@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from transformers import AutoProcessor
 
-from dialog_dcn import MODEL_W4A16, features, gemma, qwen3
+from dialog_dcn import MODEL_W4A16, features, gemma, qwen2_5, qwen3
 from dialog_dcn.audio import SAMPLE_RATE
 from dialog_dcn.models import FAMILIES, family
 from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
@@ -137,7 +137,9 @@ class Engine:
         os.environ.setdefault("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
         # Only logprobs are read, so skip FlashInfer's sampler: its JIT build fails when nvcc is older than torch's CUDA.
         os.environ.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")
-        if fam is FAMILIES["qwen3_omni_moe"]:
+        if fam is FAMILIES["qwen2_5_omni"]:
+            qwen2_5.install()
+        elif fam is FAMILIES["qwen3_omni_moe"]:
             qwen3.install()
         elif not fam.whisper:
             gemma.install()
