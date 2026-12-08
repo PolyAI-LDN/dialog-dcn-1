@@ -1,4 +1,4 @@
-<img src="assets/header.png" alt="Dialog-DCN-1: open-source audio decision model, built for streaming" width="100%">
+<a href="https://poly.ai/dialog-dcn-1"><img src="assets/header.png" alt="Dialog-DCN-1: open-source audio decision model, built for streaming" width="100%"></a>
 
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![Weights on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20weights-Dialog--DCN--1-yellow)](https://huggingface.co/collections/PolyAI/dialog-dcn-1-6b17202d7673b011a1c72912)
