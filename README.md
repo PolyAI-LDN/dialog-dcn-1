@@ -69,7 +69,7 @@ print(model.ask(messages, question))  # a probability for each option
 ```
 
 Save it as `quickstart.py` in the repo folder and run `uv run python quickstart.py`. It prints something like
-`{'Yes.': 0.99, 'No.': 0.01}`. This runs the 7B in bf16, which takes about 18 GB of GPU memory, and the first run
+`{'Yes.': 0.89, 'No.': 0.11}`. This runs the 7B in bf16, which takes about 18 GB of GPU memory, and the first run
 downloads about 18 GB of weights.
 
 `model.prompt(messages, question)` shows the prompt made by the checkpoint's chat template.
