@@ -1,10 +1,13 @@
-# Dialog-DCN-1
+<img src="assets/header.png" alt="Dialog-DCN-1: open-source audio decision model, built for streaming" width="100%">
+
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+[![Weights on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20weights-Dialog--DCN--1-yellow)](https://huggingface.co/collections/PolyAI/dialog-dcn-1-6b17202d7673b011a1c72912)
+[![EARS-bench on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20benchmark-EARS--bench-yellow)](https://huggingface.co/datasets/PolyAI/EARS-bench)
+[![Landing page](https://img.shields.io/badge/web-poly.ai%2Fdialog--dcn--1-d9ee50)](https://poly.ai/dialog-dcn-1)
 
 Dialog-DCN-1 is PolyAI's family of open-weight audio decision models. They answer multiple-choice questions about
 audio, such as a phone call, from the audio itself. You can ask about a recording, or keep asking while a live call
 streams in.
-
-[Weights on Hugging Face](https://huggingface.co/collections/PolyAI/dialog-dcn-1-6b17202d7673b011a1c72912) · [Landing page](https://poly.ai/dialog-dcn-1)
 
 ## What it was trained on
 
