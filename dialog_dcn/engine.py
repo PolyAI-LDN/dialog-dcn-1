@@ -7,6 +7,10 @@ Each update only processes the audio since the last commit.
 
 The newest four pieces of the same length merge into one, up to 32 s, so a long stream stays a few audio items
 rather than hundreds. A merge only re-processes the merged audio, since nothing after it is cached yet.
+
+The engine runs vLLM in this process and makes every vLLM call on one thread, one at a time. It is built for one user
+at a time, such as one live call. To serve many users at once, we recommend running a separate vLLM server and
+tuning it for that load.
 """
 
 import hashlib
