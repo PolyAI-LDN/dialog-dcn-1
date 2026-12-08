@@ -17,7 +17,7 @@ Qwen2.5-Omni-7B, Qwen3-Omni-30B-A3B and Gemma 4 E4B. We recommend starting with 
 | Model | bf16 | 4-bit | bf16 weights | 4-bit weights |
 | --- | --- | --- | --- | --- |
 | 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 15.5 GiB | 6.8 GiB |
-| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | ~59 GiB | 18.1 GiB |
+| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | 59.1 GiB | 18.1 GiB |
 | E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 16.1 GiB | 9.6 GiB |
 
 
