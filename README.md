@@ -14,11 +14,11 @@ See the [model page](https://poly.ai/dialog-dcn-1) for live demos, results and h
 Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). They're built on
 Qwen2.5-Omni-7B, Qwen3-Omni-30B-A3B and Gemma 4 E4B. We recommend starting with the 7B, especially for live calls, and switching to the 30B-A3B, our highest-scoring model, if the 7B underperforms on the target use case. 
 
-| Model | bf16 | 4-bit | bf16 weights | 4-bit weights |
+| Model | bf16 | 4-bit | bf16 download | 4-bit download |
 | --- | --- | --- | --- | --- |
-| 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 15.5 GiB | 6.8 GiB |
-| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | 59.1 GiB | 18.1 GiB |
-| E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 16.1 GiB | 9.6 GiB |
+| 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 16.6 GiB | 7.9 GiB |
+| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | 59.1 GiB | 19.1 GiB |
+| E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 16.1 GiB | 9.5 GiB |
 
 
 It's best to run the 4-bit weights on vLLM: they take far less GPU memory and maintain the original accuracy. Note: the 4-bit weights save memory only on vLLM. The Hugging Face transformers path unpacks them to bf16, so through `HFModel` each size needs as much GPU memory as its bf16 weights.
