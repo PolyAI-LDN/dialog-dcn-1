@@ -106,6 +106,11 @@ for that load.
 A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
 up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
 
+The model answers a stream's questions about all the audio the stream has heard. If the caller turns their music off,
+"Is there music in the background?" can still get "Yes." a minute later, because there was music earlier in the call.
+To ask about the present moment, say so in the question: "Is music playing now?" or "Was there music in the last 2
+seconds?"
+
 ## What you can ask it
 
 You write each question in your own words. These are some of the kinds of question it was trained on.
