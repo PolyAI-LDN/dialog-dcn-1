@@ -5,9 +5,41 @@
 [![EARS-bench on Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20benchmark-EARS--bench-yellow)](https://huggingface.co/datasets/PolyAI/EARS-bench)
 [![Model page](https://img.shields.io/badge/model%20page-poly.ai%2Fdialog--dcn--1-d9ee50)](https://poly.ai/dialog-dcn-1)
 
-Dialog-DCN-1 is PolyAI's open-source audio decision model, built for streaming. You ask multiple-choice questions in
-your own words, and it answers from the audio as it arrives, updating its answers about 10 times a second. It answers
-just as well about a finished recording.
+Dialog-DCN-1 is PolyAI's family of open-source audio decision models, built for streaming. They answer multiple-choice questions about the audio as it arrives, updating their decisions about 10 times a second. You can use them to make decisions as a live call streams in, or ask questions about the finished recording.
+
+See the [model page](https://poly.ai/dialog-dcn-1) for live demos, results and hardware figures.
+
+## Model sizes
+
+Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). They're built on
+Qwen2.5-Omni-7B, Qwen3-Omni-30B-A3B and Gemma 4 E4B. We recommend starting with the 7B, especially for live calls, and switching to the 30B-A3B, our highest-scoring model, if the 7B underperforms on the target use case. 
+
+| Model | bf16 | 4-bit | bf16 weights | 4-bit weights |
+| --- | --- | --- | --- | --- |
+| 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 15.5 GiB | 6.8 GiB |
+| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | ~59 GiB | 18.1 GiB |
+| E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 16.1 GiB | 9.6 GiB |
+
+
+It's best to run the 4-bit weights on vLLM: they take far less GPU memory and maintain the original accuracy. Note: the 4-bit weights save memory only on vLLM. The Hugging Face transformers path unpacks them to bf16, so through `HFModel` each size needs as much GPU memory as its bf16 weights.
+
+## Performance
+
+Accuracy on each benchmark. Overall is the mean of the five.
+
+| Model | Overall | EARS-bench | AudioDecisionBench | MMAU | MMSU | MMAR |
+| --- | --- | --- | --- | --- | --- | --- |
+| Dialog-DCN-1-30B-A3B | 0.786 | 0.911 | 0.817 | 0.727 | 0.814 | 0.662 |
+| Dialog-DCN-1-7B | 0.754 | 0.890 | 0.813 | 0.695 | 0.760 | 0.614 |
+| Dialog-DCN-1-E4B | 0.669 | 0.877 | 0.769 | 0.569 | 0.671 | 0.457 |
+
+[EARS-bench](https://huggingface.co/datasets/PolyAI/EARS-bench) (Every Answer Requires Sound) is PolyAI's audio
+decision benchmark: 15,218 multiple-choice questions about phone calls, meetings, music and other sounds, in 38 sets.
+The sets fall into five tracks: conversation dynamics, speakers, delivery, sound and signal, and spoken content. See the [EARS-bench leaderboard](https://polyai-ldn.github.io/EARS-bench/) for the full comparison with
+other models.
+
+AudioDecisionBench is scored on its 1,989 public questions, and MMAU on its 1,000-question test-mini set. See the
+[model page](https://poly.ai/dialog-dcn-1#headline) for comparisons with other models on all five benchmarks.
 
 ## Quick start
 
@@ -40,9 +72,9 @@ Save it as `quickstart.py` in the repo folder and run `uv run python quickstart.
 `{'Yes.': 0.99, 'No.': 0.01}`. This runs the 7B in bf16, which takes about 18 GB of GPU memory, and the first run
 downloads about 18 GB of weights.
 
-`model.prompt(messages, question)` shows the prompt the checkpoint's chat template makes. The
-[`examples/`](examples) folder has more, including asking several questions about one recording, streaming a call to
-the server, and putting voice samples earlier in the conversation.
+`model.prompt(messages, question)` shows the prompt made by the checkpoint's chat template.
+
+For more examples see [`examples/`](examples) folder, including asking several questions about one recording, streaming a call to the server, and putting voice samples earlier in the conversation.
 
 ## Streaming live audio
 
@@ -74,23 +106,6 @@ for that load.
 A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
 up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
 
-## Model sizes
-
-Dialog-DCN-1 comes in three sizes, each with bf16 weights and 4-bit weights (W4A16). They're built on
-Qwen2.5-Omni-7B, Qwen3-Omni-30B-A3B and Gemma 4 E4B. Start with the 7B, which we recommend for live calls. The 30B-A3B
-scores highest overall. We recommend the 4-bit weights on vLLM: they take far less GPU memory, and we don't expect any
-drop in accuracy from them. Pass the repo id as `--model` to the server or as the first argument to `HFModel`.
-
-| Model | bf16 | 4-bit | Size of the 4-bit weights |
-| --- | --- | --- | --- |
-| 7B | `PolyAI/Dialog-DCN-1-7B` | `PolyAI/Dialog-DCN-1-7B-W4A16` | 6.8 GiB |
-| 30B-A3B, a mixture of experts with 3B active | `PolyAI/Dialog-DCN-1-30B-A3B` | `PolyAI/Dialog-DCN-1-30B-A3B-W4A16` | 18.1 GiB |
-| E4B | `PolyAI/Dialog-DCN-1-E4B` | `PolyAI/Dialog-DCN-1-E4B-W4A16` | 9.6 GiB |
-
-vLLM needs room for the conversation on top of the weights. The bf16 weights are 15.5 GiB for the 7B and 16.1 GiB
-for the E4B, and the 30B-A3B needs about 70 GB of GPU memory in bf16. The Hugging Face transformers path loads the
-30B-A3B's 4-bit weights as bf16, so it needs the 70 GB either way.
-
 ## What you can ask it
 
 You write each question in your own words. These are some of the kinds of question it was trained on.
@@ -112,15 +127,6 @@ You write each question in your own words. These are some of the kinds of questi
 
 The [model page](https://poly.ai/dialog-dcn-1) has live demos of some of them.
 
-## Results
-
-We released [EARS-bench](https://huggingface.co/datasets/PolyAI/EARS-bench) (Every Answer Requires Sound) with the
-models. It has 15,218 questions in 38 sets. All three sizes score above every other model we compared on EARS-bench,
-and the 30B-A3B has the highest overall score. On its streaming questions, the 7B scores 0.897 and no other model
-scores above 0.64.
-
-The [model page](https://poly.ai/dialog-dcn-1#headline) has the full results, and the EARS-bench
-[leaderboard](https://github.com/PolyAI-LDN/EARS-bench#leaderboard) has every model's scores.
 
 ## Licence
 
