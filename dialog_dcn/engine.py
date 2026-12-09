@@ -8,15 +8,21 @@ Each update only processes the audio since the last commit.
 The newest four pieces of the same length merge into one, up to 32 s, so a long stream stays a few audio items
 rather than hundreds. A merge only re-processes the merged audio, since nothing after it is cached yet.
 
-The engine runs vLLM in this process and makes every vLLM call on one thread, one at a time. It is built for one user
-at a time, such as one live call. To serve many users at once, we recommend running a separate vLLM server and
-tuning it for that load.
+The engine runs vLLM in this process and makes every vLLM call on one thread. That thread steps vLLM's scheduler
+itself, so updates from several streams run in one batch, and each gets its answers as soon as its own questions
+finish. An update's questions share one rendering of the conversation and its audio: each question's prompt is the
+first's with the question turn swapped.
 """
 
+import atexit
 import hashlib
+import itertools
+import logging
 import os
+import queue
+import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -25,7 +31,9 @@ from transformers import AutoProcessor
 from dialog_dcn import MODEL_W4A16, features, gemma, qwen3
 from dialog_dcn.audio import SAMPLE_RATE
 from dialog_dcn.models import FAMILIES, family
-from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, render
+from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, question_text, render
+
+logger = logging.getLogger(__name__)
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
@@ -157,11 +165,15 @@ class Engine:
         max_model_len = max_audio_tokens + max_text_tokens
         if not fam.whisper:  # vLLM keeps at most the processor's audio_seq_length tokens (30 s) of a Gemma 4 item
             engine_kwargs.setdefault("mm_processor_kwargs", {}).setdefault("audio_seq_length", max_audio_tokens + 1)
-        # Every vLLM and tokenizer call runs on this one thread: quantized (Marlin) kernels keep workspaces that only
-        # exist on the thread that warmed them up. One worker also runs calls one at a time.
-        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vllm")
-        self.llm = self._thread.submit(
-            LLM,
+        # Every GPU call runs on one thread: quantized (Marlin) kernels keep workspaces that only exist on the thread
+        # that warmed them up.
+        self.processor = AutoProcessor.from_pretrained(model)
+        self._jobs: queue.Queue[_Job | None] = queue.Queue()
+        self._ids = itertools.count()
+        self._lock = threading.Lock()
+        self._stopped: BaseException | None = None
+        started: Future = Future()
+        llm_kwargs = dict(
             model=model,
             hf_overrides={"architectures": [fam.vllm_architecture]} if fam.vllm_architecture else None,
             max_model_len=max_model_len,
@@ -169,8 +181,11 @@ class Engine:
             enable_prefix_caching=True,
             limit_mm_per_prompt={"audio": max_items, "image": 0, "video": 0},
             **engine_kwargs,
-        ).result()
-        self.processor = AutoProcessor.from_pretrained(model)
+        )
+        self._thread = threading.Thread(target=self._run, args=(LLM, llm_kwargs, started), name="vllm", daemon=True)
+        self._thread.start()
+        self.llm = started.result()
+        atexit.register(self.close)
         # vLLM rejects an audio item with more encoder tokens than this, so longer recordings go in whole-window pieces.
         max_item_tokens = self.llm.llm_engine.input_processor.mm_encoder_cache_size - extra_tokens
         self.max_item_samples = max_item_tokens // fam.tokens_per_window * fam.window_samples
@@ -225,41 +240,201 @@ class Engine:
         self, messages: list[Message], items: list[list[Item]], questions: list[Question]
     ) -> list[dict[str, float]]:
         """`items` are each audio's items in order, each made by the engine's `cut` (as `split` and `Stream` do)."""
-        return self._thread.submit(self._ask_items, messages, items, questions).result()
+        return self.submit_items(messages, items, questions).result()
 
-    def _ask_items(
+    def submit_items(
         self, messages: list[Message], items: list[list[Item]], questions: list[Question]
-    ) -> list[dict[str, float]]:
-        from vllm import SamplingParams
+    ) -> Future[list[dict[str, float]]]:
+        """`ask_items` without waiting: the answers arrive on the future, alongside other callers' requests."""
+        job = _Job(messages, items, list(questions))
+        with self._lock:  # so a job can't slip in after the engine thread has drained the queue for the last time
+            if self._stopped is not None:
+                raise RuntimeError("the engine has stopped") from self._stopped
+            self._jobs.put(job)
+        return job.future
+
+    def close(self) -> None:
+        """Stop the engine thread once the requests it has started finish."""
+        self._jobs.put(None)
+        self._thread.join()
+
+    def _run(self, llm_cls: type, llm_kwargs: dict, started: Future) -> None:
+        try:
+            started.set_result(llm_cls(**llm_kwargs))
+        except BaseException as e:  # noqa: BLE001  the constructor's caller re-raises it
+            started.set_exception(e)
+            return
+        running: dict[str, tuple[_Job, int]] = {}  # vLLM request id -> its job and question
+        cause: BaseException = RuntimeError("the engine was closed")
+        try:
+            self._loop(started.result().llm_engine, running)
+        except BaseException as e:
+            logger.exception("the vLLM engine thread failed")
+            cause = e
+            raise
+        finally:
+            # Answer everything still waiting, so no caller blocks forever on a stopped engine.
+            with self._lock:
+                self._stopped = cause
+            stopped = RuntimeError("the engine has stopped")
+            stopped.__cause__ = cause
+            for job, _ in running.values():
+                if not job.future.done():
+                    job.future.set_exception(stopped)
+            while True:
+                try:
+                    job = self._jobs.get_nowait()
+                except queue.Empty:
+                    break
+                if job is not None and job.future.set_running_or_notify_cancel():
+                    job.future.set_exception(stopped)
+
+    def _loop(self, engine, running: dict) -> None:
+        stopping = False
+        while running or not stopping:
+            # Wait only when idle; otherwise take whatever has arrived and step, so new requests join the batch.
+            while not stopping:
+                try:
+                    job = self._jobs.get(block=not running)
+                except queue.Empty:
+                    break
+                if job is None:
+                    stopping = True
+                elif job.future.set_running_or_notify_cancel() and self._prepare(job):
+                    self._add(engine, job, running)
+            if not running:
+                continue
+            # A failed step leaves vLLM's state unknown for every request in the batch, so it stops the engine.
+            for out in engine.step():
+                if out.finished and (entry := running.pop(out.request_id, None)):
+                    job, i = entry
+                    if job.future.done():  # an earlier question of this job already failed
+                        continue
+                    try:
+                        job.logprobs[i] = out.outputs[0].logprobs[0]
+                        if all(lp is not None for lp in job.logprobs):
+                            job.future.set_result(job.answers())
+                    except Exception as e:  # noqa: BLE001  the error goes to the caller's future
+                        job.future.set_exception(e)
+
+    def _add(self, engine, job: "_Job", running: dict) -> None:
         from vllm.exceptions import VLLMValidationError
 
-        if len(items) - 1 > self.max_context_audios:
-            raise ValueError(f"at most {self.max_context_audios} audios before the last")
-        flat = [it for audio_items in items for it in audio_items]
-        audio = [(a, SAMPLE_RATE) for a, _ in flat]
-        uuids = [u for _, u in flat]
-        counts = [len(i) for i in items]
-        prompts, params, ids = [], [], []
-        for q in questions:
-            q_ids = option_token_ids(self.processor.tokenizer, len(q.options))
-            prompts.append(
-                {
-                    "prompt": render(self.processor, messages, q, audio_items=counts, span=self.span),
-                    "multi_modal_data": {"audio": audio},
-                    "multi_modal_uuids": {"audio": uuids},
-                }
-            )
-            params.append(SamplingParams(max_tokens=1, temperature=0.0, logprob_token_ids=q_ids))
-            ids.append(q_ids)
+        ids, added = [str(next(self._ids)) for _ in job.inputs], []
         try:
-            outputs = self.llm.generate(prompts, params, use_tqdm=False)
-        except VLLMValidationError as e:  # not a ValueError, so the server would answer 500
-            raise ValueError(f"the conversation is too long; shorten the audio or the text: {e}") from e
-        answers = []
-        for q, q_ids, out in zip(questions, ids, outputs):
-            lp = out.outputs[0].logprobs[0]
-            answers.append(probs_from_logprobs(q, np.array([lp[i].logprob for i in q_ids])))
-        return answers
+            for rid, inp, params in zip(ids, job.inputs, job.params):
+                added.append(engine.add_request(rid, inp, params))  # vLLM's internal id, which abort_request takes
+        except Exception as e:  # noqa: BLE001  the error goes to the caller's future
+            engine.abort_request(added, internal=True)
+            job.future.set_exception(_too_long(e) if isinstance(e, VLLMValidationError) else e)
+            return
+        running.update((rid, (job, i)) for i, rid in enumerate(ids))
+
+    def _prepare(self, job: "_Job") -> bool:
+        """Renders a job's prompts and runs vLLM's input processing; False if the job is already answered."""
+        from vllm import SamplingParams
+        from vllm.exceptions import VLLMValidationError
+        from vllm.sampling_params import RequestOutputKind
+
+        try:
+            messages, items = job.messages, job.items
+            if len(items) - 1 > self.max_context_audios:
+                raise ValueError(f"at most {self.max_context_audios} audios before the last")
+            if not job.questions:
+                job.future.set_result([])
+                return False
+            # render() catches this in the first question; the others are tokenized on their own.
+            if any(self.processor.audio_token in question_text(q) for q in job.questions):
+                raise ValueError(f"a question can't contain the audio token {self.processor.audio_token}")
+            flat = [it for audio_items in items for it in audio_items]
+            prompt = {
+                "prompt": render(
+                    self.processor, messages, job.questions[0], audio_items=[len(i) for i in items], span=self.span
+                ),
+                "multi_modal_data": {"audio": [(a, SAMPLE_RATE) for a, _ in flat]},
+                "multi_modal_uuids": {"audio": [u for _, u in flat]},
+            }
+            (first,) = self.llm._preprocess_cmpl([prompt])
+            job.inputs = self._swap_questions(first, job.questions) or [
+                first,
+                *self.llm._preprocess_cmpl(
+                    [
+                        {**prompt, "prompt": render(self.processor, messages, q, [len(i) for i in items], self.span)}
+                        for q in job.questions[1:]
+                    ]
+                ),
+            ]
+            for q in job.questions:
+                q_ids = option_token_ids(self.processor.tokenizer, len(q.options))
+                # Only logprobs are read, so skip detokenizing.
+                job.params.append(
+                    SamplingParams(
+                        max_tokens=1,
+                        temperature=0.0,
+                        logprob_token_ids=q_ids,
+                        detokenize=False,
+                        output_kind=RequestOutputKind.FINAL_ONLY,
+                    )
+                )
+                job.option_ids.append(q_ids)
+        except VLLMValidationError as e:
+            job.future.set_exception(_too_long(e))
+            return False
+        except Exception as e:  # noqa: BLE001  the error goes to the caller's future
+            job.future.set_exception(e)
+            return False
+        job.logprobs = [None] * len(job.inputs)
+        return True
+
+    def _swap_questions(self, first: dict, questions: list[Question]) -> list[dict] | None:
+        """Every question's prompt from the first's processed one, by swapping the question turn's tokens.
+
+        The conversation and its audio are rendered and processed once rather than once per question. None if the
+        first prompt doesn't end with its question's turn as rendered alone.
+        """
+        if len(questions) == 1:
+            return [first]
+        tails = [self._question_tokens(q) for q in questions]
+        ids = first["prompt_token_ids"]
+        if ids[-len(tails[0]) :] != tails[0]:
+            return None
+        head = ids[: -len(tails[0])]
+        shared = {k: v for k, v in first.items() if k not in ("prompt", "prompt_token_offsets")}
+        return [first, *({**shared, "prompt_token_ids": head + tail} for tail in tails[1:])]
+
+    def _question_tokens(self, q: Question) -> list[int]:
+        """The question's turn and the answer prompt after it, as they end every prompt."""
+        text = self.processor.apply_chat_template(
+            [{"role": "system", "content": question_text(q)}], tokenize=False, add_generation_prompt=True
+        )
+        bos = self.processor.tokenizer.bos_token
+        if bos and text.startswith(bos):  # Gemma's template opens every conversation with it, not every turn
+            text = text[len(bos) :]
+        return self.processor.tokenizer.encode(text, add_special_tokens=False)
+
+
+def _too_long(e: Exception) -> ValueError:  # VLLMValidationError isn't a ValueError, so the server would answer 500
+    return ValueError(f"the conversation is too long; shorten the audio or the text: {e}")
+
+
+@dataclass
+class _Job:
+    """One call's questions: each becomes a vLLM request, and the future gets the answers once all finish."""
+
+    messages: list[Message]
+    items: list[list[Item]]
+    questions: list[Question]
+    future: Future = field(default_factory=Future)
+    inputs: list = field(default_factory=list)  # each question's prompt, processed by vLLM
+    params: list = field(default_factory=list)
+    option_ids: list[list[int]] = field(default_factory=list)
+    logprobs: list = field(default_factory=list)  # each question's logprobs, None until it finishes
+
+    def answers(self) -> list[dict[str, float]]:
+        return [
+            probs_from_logprobs(q, np.array([lp[i].logprob for i in ids]))
+            for q, ids, lp in zip(self.questions, self.option_ids, self.logprobs)
+        ]
 
 
 _STREAM_PLACEHOLDER = np.zeros(0, np.float32)

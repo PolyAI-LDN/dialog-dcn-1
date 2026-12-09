@@ -99,9 +99,9 @@ stream has run. On an A100 with the 4-bit weights, asking four questions after e
 time, the median update takes 85 ms on the 7B and 30B-A3B and 180 ms on the E4B. The
 [model page](https://poly.ai/dialog-dcn-1#run) has figures for other GPUs.
 
-The server is built for one user at a time, such as one live call. It runs one update at a time, so each extra stream
-makes the others' updates wait. To serve many users at once, we recommend running a separate vLLM server and tuning it
-for that load.
+Streams share the GPU: updates that arrive together run in one batch. On an A100, the 7B keeps the median update
+at 110 ms with two streams and 180 ms with four. To serve many users at once, we recommend running a separate vLLM
+server and tuning it for that load.
 
 A request can carry 10 minutes of audio, split across clips however you like. A stream hears its most recent audio,
 up to whatever the earlier clips leave of those 10 minutes. To allow more, set `--max_audio_seconds`.
