@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import Future
 import threading
 import unittest
 from unittest.mock import patch
@@ -37,8 +38,10 @@ class FirstUpdateTest(unittest.TestCase):
                     def stream_request(self, st):
                         return [], []
 
-                    def ask_items(self, messages, items, questions):
-                        return [{"Yes.": 1.0, "No.": 0.0}]
+                    def submit_items(self, messages, items, questions):
+                        result = Future()
+                        result.set_result([{"Yes.": 1.0, "No.": 0.0}])
+                        return result
 
                 real_sleep = asyncio.sleep
 
