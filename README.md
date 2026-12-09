@@ -130,8 +130,8 @@ python -m dialog_dcn.server \
 
 `--first_update_when_ready` starts the first decision as soon as the existing
 minimum of 0.1 seconds of audio has arrived. Without it, the regular update
-timer can begin before there is enough audio. Subsequent updates keep their
-configured cadence. This flag is off by default: the earlier first snapshot can
+timer can begin before there is enough audio. Later updates keep their configured
+interval, measured from the earlier first update. This flag is off by default: the earlier first snapshot can
 contain less audio than the normal timer would collect, so its accuracy and
 turn-taking behavior need evaluation on representative calls before enabling it.
 
