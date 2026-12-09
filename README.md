@@ -111,23 +111,23 @@ The model answers a stream's questions about all the audio the stream has heard.
 To ask about the present moment, say so in the question: "Is music playing now?" or "Was there music in the last 2
 seconds?"
 
-## Optional latency settings for the Qwen2.5-Omni 7B
+## Latency settings for the Qwen2.5-Omni 7B
 
-The following opt-in settings have been exercised with vLLM 0.34.0 and
+With Transformers 5.22.2, the 7B automatically computes audio-window split
+lengths once per encoder call and reuses that metadata across encoder layers.
+Other Transformers versions retain the original implementation; FlashAttention
+uses its existing path. The optimization preserves the attention backend and
+math and applies to this process's Qwen2.5-Omni audio classes. Compare baseline
+and optimized engines in separate processes.
+
+The following optional settings have been exercised with vLLM 0.34.0 and
 Transformers 5.22.2:
 
 ```bash
 python -m dialog_dcn.server \
-  --optimize_audio_attention \
   --first_update_when_ready \
   --warmup_request warmup-request.json
 ```
-
-`--optimize_audio_attention` computes audio-window split lengths once per
-encoder call and reuses that metadata across encoder layers. It preserves the
-existing attention backend and math. The patch applies to this process's
-Qwen2.5-Omni audio classes; launch baseline and optimized engines in separate
-processes when comparing them.
 
 `--first_update_when_ready` starts the first decision as soon as the existing
 minimum of 0.1 seconds of audio has arrived. Without it, the regular update

@@ -131,14 +131,11 @@ class Engine:
         max_context_audios: int = 8,
         gpu_memory_utilization: float = 0.85,
         max_text_tokens: int = 8192,
-        optimize_audio_attention: bool = False,
         **engine_kwargs,
     ):
         """`commit_seconds` defaults to 2 s on the 7B and 8 s on the 30B and E4B."""
         self.family = fam = family(model)
-        if optimize_audio_attention:
-            if fam is not FAMILIES["qwen2_5_omni"]:
-                raise ValueError("optimize_audio_attention currently supports only Qwen2.5-Omni checkpoints")
+        if fam is FAMILIES["qwen2_5_omni"]:
             from dialog_dcn.audio_attention import install
 
             install()

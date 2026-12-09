@@ -148,9 +148,6 @@ def main() -> None:
     )
     p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
-    p.add_argument(
-        "--optimize_audio_attention", action="store_true", help="reuse audio split metadata across encoder layers"
-    )
     p.add_argument("--warmup_request", help="JSON request with messages/questions to execute before serving")
     p.add_argument(
         "--first_update_when_ready", action="store_true", help="start the first update as soon as 0.1 s of audio arrives"
@@ -163,7 +160,6 @@ def main() -> None:
         max_audio_seconds=args.max_audio_seconds,
         max_text_tokens=args.max_text_tokens,
         gpu_memory_utilization=args.gpu_memory_utilization,
-        optimize_audio_attention=args.optimize_audio_attention,
     )
     if args.warmup_request:
         request = json.loads(Path(args.warmup_request).read_text())

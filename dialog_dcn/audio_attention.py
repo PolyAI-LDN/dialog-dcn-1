@@ -1,4 +1,4 @@
-"""Optional Qwen2.5-Omni audio optimization for the non-FlashAttention path.
+"""Qwen2.5-Omni audio optimization for the tested non-FlashAttention path.
 
 Transformers splits Q/K/V using ``cu_seqlens.diff().tolist()`` in every
 encoder layer. Compute the same split sizes once per encoder invocation and
@@ -7,6 +7,12 @@ the 32-layer 7B audio tower. Tensor operations and attention are unchanged.
 """
 
 from functools import wraps
+
+import transformers
+
+# The wrappers below mirror these Transformers internals. Keep other versions
+# unmodified until their encoder API and exact outputs have been checked.
+SUPPORTED_TRANSFORMERS = frozenset({"5.22.2"})
 
 
 def split_lengths(feature_lengths: list[int], window: int) -> list[int]:
@@ -18,13 +24,16 @@ def split_lengths(feature_lengths: list[int], window: int) -> list[int]:
     ]
 
 
-def install() -> None:
+def install() -> bool:
+    """Install on a verified Transformers version; otherwise leave it unchanged."""
+    if transformers.__version__ not in SUPPORTED_TRANSFORMERS:
+        return False
     from transformers.models.qwen2_5_omni import modeling_qwen2_5_omni as model
 
     attention = model.Qwen2_5OmniAudioAttention
     encoder = model.Qwen2_5OmniAudioEncoder
     if getattr(attention, "_dialog_dcn_split_cache", False):
-        return
+        return True
     original_encoder = encoder.forward
     original_attention = attention.forward
 
@@ -67,3 +76,4 @@ def install() -> None:
     encoder.forward = encoder_forward
     attention.forward = attention_forward
     attention._dialog_dcn_split_cache = True
+    return True
