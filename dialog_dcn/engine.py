@@ -17,6 +17,7 @@ first's with the question turn swapped.
 import atexit
 import hashlib
 import itertools
+import logging
 import os
 import queue
 import threading
@@ -31,6 +32,8 @@ from dialog_dcn import MODEL_W4A16, features, gemma, qwen3
 from dialog_dcn.audio import SAMPLE_RATE
 from dialog_dcn.models import FAMILIES, family
 from dialog_dcn.prompt import Message, Question, option_token_ids, probs_from_logprobs, question_text, render
+
+logger = logging.getLogger(__name__)
 
 MIN_AUDIO = SAMPLE_RATE // 10  # 0.1 s; shorter streams get no answer yet
 MIN_ITEM = 3 * features.HOP  # 3 mel frames, the fewest that give one audio token
@@ -167,6 +170,8 @@ class Engine:
         self.processor = AutoProcessor.from_pretrained(model)
         self._jobs: queue.Queue[_Job | None] = queue.Queue()
         self._ids = itertools.count()
+        self._lock = threading.Lock()
+        self._stopped: BaseException | None = None
         started: Future = Future()
         llm_kwargs = dict(
             model=model,
@@ -242,7 +247,10 @@ class Engine:
     ) -> Future[list[dict[str, float]]]:
         """`ask_items` without waiting: the answers arrive on the future, alongside other callers' requests."""
         job = _Job(messages, items, list(questions))
-        self._jobs.put(job)
+        with self._lock:  # so a job can't slip in after the engine thread has drained the queue for the last time
+            if self._stopped is not None:
+                raise RuntimeError("the engine has stopped") from self._stopped
+            self._jobs.put(job)
         return job.future
 
     def close(self) -> None:
@@ -253,12 +261,36 @@ class Engine:
     def _run(self, llm_cls: type, llm_kwargs: dict, started: Future) -> None:
         try:
             started.set_result(llm_cls(**llm_kwargs))
-        except BaseException as e:
+        except BaseException as e:  # noqa: BLE001  the constructor's caller re-raises it
             started.set_exception(e)
             return
-        engine = started.result().llm_engine
         running: dict[str, tuple[_Job, int]] = {}  # vLLM request id -> its job and question
-        stopping = error = None
+        cause: BaseException = RuntimeError("the engine was closed")
+        try:
+            self._loop(started.result().llm_engine, running)
+        except BaseException as e:
+            logger.exception("the vLLM engine thread failed")
+            cause = e
+            raise
+        finally:
+            # Answer everything still waiting, so no caller blocks forever on a stopped engine.
+            with self._lock:
+                self._stopped = cause
+            stopped = RuntimeError("the engine has stopped")
+            stopped.__cause__ = cause
+            for job, _ in running.values():
+                if not job.future.done():
+                    job.future.set_exception(stopped)
+            while True:
+                try:
+                    job = self._jobs.get_nowait()
+                except queue.Empty:
+                    break
+                if job is not None and job.future.set_running_or_notify_cancel():
+                    job.future.set_exception(stopped)
+
+    def _loop(self, engine, running: dict) -> None:
+        stopping = False
         while running or not stopping:
             # Wait only when idle; otherwise take whatever has arrived and step, so new requests join the batch.
             while not stopping:
@@ -268,29 +300,22 @@ class Engine:
                     break
                 if job is None:
                     stopping = True
-                elif not job.future.set_running_or_notify_cancel():
-                    continue
-                elif error:
-                    job.future.set_exception(RuntimeError("the vLLM engine failed"))
-                elif self._prepare(job):
+                elif job.future.set_running_or_notify_cancel() and self._prepare(job):
                     self._add(engine, job, running)
             if not running:
                 continue
-            try:
-                outputs = engine.step()
-            except Exception as e:
-                error = e
-                for job, _ in running.values():
-                    if not job.future.done():
-                        job.future.set_exception(e)
-                running.clear()
-                continue
-            for out in outputs:
+            # A failed step leaves vLLM's state unknown for every request in the batch, so it stops the engine.
+            for out in engine.step():
                 if out.finished and (entry := running.pop(out.request_id, None)):
                     job, i = entry
-                    job.logprobs[i] = out.outputs[0].logprobs[0]
-                    if all(lp is not None for lp in job.logprobs):
-                        job.future.set_result(job.answers())
+                    if job.future.done():  # an earlier question of this job already failed
+                        continue
+                    try:
+                        job.logprobs[i] = out.outputs[0].logprobs[0]
+                        if all(lp is not None for lp in job.logprobs):
+                            job.future.set_result(job.answers())
+                    except Exception as e:  # noqa: BLE001  the error goes to the caller's future
+                        job.future.set_exception(e)
 
     def _add(self, engine, job: "_Job", running: dict) -> None:
         from vllm.exceptions import VLLMValidationError
@@ -298,9 +323,8 @@ class Engine:
         ids, added = [str(next(self._ids)) for _ in job.inputs], []
         try:
             for rid, inp, params in zip(ids, job.inputs, job.params):
-                engine.add_request(rid, inp, params)
-                added.append(rid)
-        except Exception as e:
+                added.append(engine.add_request(rid, inp, params))  # vLLM's internal id, which abort_request takes
+        except Exception as e:  # noqa: BLE001  the error goes to the caller's future
             engine.abort_request(added, internal=True)
             job.future.set_exception(_too_long(e) if isinstance(e, VLLMValidationError) else e)
             return
@@ -319,7 +343,10 @@ class Engine:
             if not job.questions:
                 job.future.set_result([])
                 return False
-            flat = [it for audio_items in items for it in audio_items]
+            # render() catches this in the first question; the others are tokenized on their own.
+            if any(self.processor.audio_token in question_text(q) for q in job.questions):
+                raise ValueError(f"a question can't contain the audio token {self.processor.audio_token}")
+            flat =[it for audio_items in items for it in audio_items]
             prompt = {
                 "prompt": render(
                     self.processor, messages, job.questions[0], audio_items=[len(i) for i in items], span=self.span
@@ -351,7 +378,7 @@ class Engine:
         except VLLMValidationError as e:
             job.future.set_exception(_too_long(e))
             return False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  the error goes to the caller's future
             job.future.set_exception(e)
             return False
         job.logprobs = [None] * len(job.inputs)
@@ -378,6 +405,9 @@ class Engine:
         text = self.processor.apply_chat_template(
             [{"role": "system", "content": question_text(q)}], tokenize=False, add_generation_prompt=True
         )
+        bos = self.processor.tokenizer.bos_token
+        if bos and text.startswith(bos):  # Gemma's template opens every conversation with it, not every turn
+            text = text[len(bos) :]
         return self.processor.tokenizer.encode(text, add_special_tokens=False)
 
 
