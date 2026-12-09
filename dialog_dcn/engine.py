@@ -77,8 +77,30 @@ class Stream:
     context: list[Message] = field(default_factory=list)
     context_items: list[list[Item]] = field(default_factory=list)  # each context audio's items
 
+    _buffer: np.ndarray | None = field(default=None, init=False, repr=False)
+    _buffer_offset: int = field(default=0, init=False, repr=False)
+
     def append(self, pcm: np.ndarray) -> None:
-        self.audio = np.concatenate([self.audio, pcm.astype(np.float32)])
+        used, incoming = len(self.audio), len(pcm)
+        required = used + incoming
+        if self._buffer is None or self._buffer_offset + required > len(self._buffer):
+            if self._buffer is not None and required <= len(self._buffer):
+                # Eviction leaves space at the front. Move retained audio only
+                # when the next frame no longer fits at the end.
+                if np.shares_memory(pcm, self._buffer):
+                    pcm = pcm.copy()
+                self._buffer[:used] = self.audio
+            else:
+                previous = len(self._buffer) if self._buffer is not None else 0
+                limit = max(required, self.max_samples + self.commit_samples + self.before + self.after)
+                capacity = min(max(required, self.commit_samples, previous * 2), limit)
+                buffer = np.empty(capacity, dtype=np.float32)
+                buffer[:used] = self.audio
+                self._buffer = buffer
+            self._buffer_offset = 0
+        end = self._buffer_offset + required
+        self._buffer[self._buffer_offset + used : end] = pcm
+        self.audio = self._buffer[self._buffer_offset : end]
         self.total_samples += len(pcm)
         self._commit()
 
@@ -107,6 +129,7 @@ class Stream:
                 self.committed.pop(0)
             keep = max(self.start + dropped - self.before, 0)
             self.audio, self.start = self.audio[keep:], self.start + dropped - keep
+            self._buffer_offset += keep
 
     def items(self) -> list[Item]:
         """Committed items plus the open tail. Together they encode like the whole window."""
