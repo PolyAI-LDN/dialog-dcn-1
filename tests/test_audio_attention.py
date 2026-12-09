@@ -5,9 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import torch
+import transformers
 from transformers.models.qwen2_5_omni import modeling_qwen2_5_omni as model
 
-from dialog_dcn.audio_attention import install, split_lengths
+from dialog_dcn.audio_attention import SUPPORTED_TRANSFORMERS, install, split_lengths
 
 
 class AudioAttentionTest(unittest.TestCase):
@@ -22,6 +23,9 @@ class AudioAttentionTest(unittest.TestCase):
     def test_split_lengths(self):
         self.assertEqual(split_lengths([1, 199, 200, 201, 403], 200), [1, 100, 100, 100, 1, 100, 100, 2])
 
+    @unittest.skipUnless(
+        transformers.__version__ in SUPPORTED_TRANSFORMERS, "requires verified Transformers 5.22.2"
+    )
     @torch.inference_mode()
     def test_encoder_matches_original(self):
         torch.manual_seed(17)
@@ -49,7 +53,7 @@ class AudioAttentionTest(unittest.TestCase):
     def test_unsupported_versions_leave_encoder_unmodified(self):
         encoder = model.Qwen2_5OmniAudioEncoder.forward
         attention = model.Qwen2_5OmniAudioAttention.forward
-        for unsupported in ("5.19.0", "5.22.3", "5.23.0", "5.22.2.dev0"):
+        for unsupported in ("5.19.0", "5.22.3", "5.23.0", "5.24.1", "5.22.2.dev0"):
             with (
                 self.subTest(version=unsupported),
                 patch("dialog_dcn.audio_attention.transformers.__version__", unsupported),
@@ -58,6 +62,9 @@ class AudioAttentionTest(unittest.TestCase):
                 self.assertIs(model.Qwen2_5OmniAudioEncoder.forward, encoder)
                 self.assertIs(model.Qwen2_5OmniAudioAttention.forward, attention)
 
+    @unittest.skipUnless(
+        transformers.__version__ in SUPPORTED_TRANSFORMERS, "requires verified Transformers 5.22.2"
+    )
     def test_flash_attention_uses_original_forward(self):
         with patch.object(model.Qwen2_5OmniAudioAttention, "forward", return_value="original") as original:
             self.assertTrue(install())
