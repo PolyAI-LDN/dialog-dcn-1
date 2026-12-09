@@ -103,7 +103,7 @@ def create_app(engine: Engine) -> FastAPI:
                 if st.ready:
                     # Snapshot on the event loop, so appends during the engine call can't change the items.
                     messages, items = engine.stream_request(st)
-                    probs = await asyncio.to_thread(engine.ask_items, messages, items, qs)
+                    probs = await asyncio.wrap_future(engine.submit_items(messages, items, qs))
                     await ws.send_json(
                         {
                             "type": "answers",
