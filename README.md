@@ -125,14 +125,15 @@ Transformers 5.22.2:
 
 ```bash
 python -m dialog_dcn.server \
-  --first_update_when_ready \
   --warmup_request warmup-request.json
 ```
 
 `--first_update_when_ready` starts the first decision as soon as the existing
 minimum of 0.1 seconds of audio has arrived. Without it, the regular update
 timer can begin before there is enough audio. Subsequent updates keep their
-configured cadence.
+configured cadence. This flag is off by default: the earlier first snapshot can
+contain less audio than the normal timer would collect, so its accuracy and
+turn-taking behavior need evaluation on representative calls before enabling it.
 
 `--warmup_request` accepts a JSON body in the same format as `POST /v1/ask`,
 including base64-encoded WAV audio and a `questions` list. It runs the request
