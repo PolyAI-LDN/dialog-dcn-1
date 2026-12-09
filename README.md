@@ -112,6 +112,11 @@ The model answers a stream's questions about all the audio the stream has heard.
 To ask about the present moment, say so in the question: "Is music playing now?" or "Was there music in the last 2
 seconds?"
 
+On Qwen2.5-Omni with Transformers >=5.22.2, audio-window metadata is reused across encoder layers while FlashAttention
+keeps its existing path; streams start their first decision once 0.1 s of audio arrives, then follow the requested interval.
+Optionally pass `--warmup_request request.json`, using a representative `POST /v1/ask` body, to initialize the decision
+path before the server starts listening.
+
 ## What you can ask it
 
 You write each question in your own words. These are some of the kinds of question it was trained on.

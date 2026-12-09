@@ -135,6 +135,10 @@ class Engine:
     ):
         """`commit_seconds` defaults to 2 s on the 7B and 8 s on the 30B and E4B."""
         self.family = fam = family(model)
+        if fam is FAMILIES["qwen2_5_omni"]:
+            from dialog_dcn.audio_attention import install
+
+            install()
         commit_seconds = commit_seconds or fam.commit_seconds
         if commit_seconds * SAMPLE_RATE % fam.window_samples:
             raise ValueError(f"commit_seconds must be a multiple of {fam.window_samples / SAMPLE_RATE:g} s")

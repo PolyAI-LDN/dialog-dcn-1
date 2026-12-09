@@ -20,7 +20,9 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import time
+from pathlib import Path
 
 import soundfile as sf
 import uvicorn
@@ -98,20 +100,23 @@ def create_app(engine: Engine) -> FastAPI:
             while True:
                 await new_audio.wait()
                 new_audio.clear()
+                if not st.ready:
+                    # Before MIN_AUDIO, wait for the next audio frame rather than
+                    # starting the normal post-answer interval early.
+                    continue
                 t0 = time.perf_counter()
                 qs = questions
-                if st.ready:
-                    # Snapshot on the event loop, so appends during the engine call can't change the items.
-                    messages, items = engine.stream_request(st)
-                    probs = await asyncio.wrap_future(engine.submit_items(messages, items, qs))
-                    await ws.send_json(
-                        {
-                            "type": "answers",
-                            "audio_seconds": st.total_samples / 16_000,
-                            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
-                            "answers": _answers(qs, probs),
-                        }
-                    )
+                # Snapshot on the event loop, so appends during the engine call can't change the items.
+                messages, items = engine.stream_request(st)
+                probs = await asyncio.wrap_future(engine.submit_items(messages, items, qs))
+                await ws.send_json(
+                    {
+                        "type": "answers",
+                        "audio_seconds": st.total_samples / 16_000,
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "answers": _answers(qs, probs),
+                    }
+                )
                 await asyncio.sleep(max(0.0, interval - (time.perf_counter() - t0)))
 
         tasks = [asyncio.create_task(receive()), asyncio.create_task(answer())]
@@ -144,6 +149,7 @@ def main() -> None:
     )
     p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
+    p.add_argument("--warmup_request", help="JSON request with messages/questions to execute before serving")
     args = p.parse_args()
     engine = Engine(
         args.model,
@@ -153,7 +159,17 @@ def main() -> None:
         max_text_tokens=args.max_text_tokens,
         gpu_memory_utilization=args.gpu_memory_utilization,
     )
-    uvicorn.run(create_app(engine), host=args.host, port=args.port)
+    if args.warmup_request:
+        request = json.loads(Path(args.warmup_request).read_text())
+        # Same wire format as /v1/ask. Use representative audio and question/option counts.
+        questions = [Question.from_dict(q) for q in request["questions"]]
+        start = time.perf_counter()
+        engine.ask(_messages(request["messages"]), questions)
+        logging.getLogger(__name__).warning(
+            "Application warmup completed in %.1f ms", (time.perf_counter() - start) * 1000
+        )
+    app = create_app(engine)
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
