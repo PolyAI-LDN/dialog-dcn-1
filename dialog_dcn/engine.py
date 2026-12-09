@@ -346,7 +346,7 @@ class Engine:
             # render() catches this in the first question; the others are tokenized on their own.
             if any(self.processor.audio_token in question_text(q) for q in job.questions):
                 raise ValueError(f"a question can't contain the audio token {self.processor.audio_token}")
-            flat =[it for audio_items in items for it in audio_items]
+            flat = [it for audio_items in items for it in audio_items]
             prompt = {
                 "prompt": render(
                     self.processor, messages, job.questions[0], audio_items=[len(i) for i in items], span=self.span
@@ -358,8 +358,10 @@ class Engine:
             job.inputs = self._swap_questions(first, job.questions) or [
                 first,
                 *self.llm._preprocess_cmpl(
-                    [{**prompt, "prompt": render(self.processor, messages, q, [len(i) for i in items], self.span)}
-                     for q in job.questions[1:]]
+                    [
+                        {**prompt, "prompt": render(self.processor, messages, q, [len(i) for i in items], self.span)}
+                        for q in job.questions[1:]
+                    ]
                 ),
             ]
             for q in job.questions:
