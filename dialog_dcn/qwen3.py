@@ -15,7 +15,9 @@ def install() -> None:
     from vllm.model_executor.models import qwen2_5_omni_thinker, qwen3_omni_moe_thinker
 
     processor = qwen3_omni_moe_thinker.Qwen3OmniMoeThinkerMultiModalProcessor
-    processor._postprocess_hf_mm_data = qwen2_5_omni_thinker.Qwen2_5OmniThinkerMultiModalProcessor._postprocess_hf_mm_data
+    processor._postprocess_hf_mm_data = (
+        qwen2_5_omni_thinker.Qwen2_5OmniThinkerMultiModalProcessor._postprocess_hf_mm_data
+    )
 
     model = qwen3_omni_moe_thinker.Qwen3OmniMoeThinkerForConditionalGeneration
     upstream = model.get_mrope_input_positions

@@ -10,6 +10,16 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # Pinned so a ruff release with new rules or formatting doesn't fail unrelated PRs.
+      - run: uvx ruff@0.17.6 check .
+      - run: uvx ruff@0.17.6 format --check .
+
   test:
     name: Transformers ${{ matrix.transformers }}
     runs-on: ubuntu-latest

@@ -74,7 +74,9 @@ def install() -> None:
                 raise ValueError(f"an audio item has {total} tokens and cannot drop {lead} before and {trail} after")
             context.append((lead, trail, total - lead - trail))
             bodies.append(body)
-        processed = upstream_apply(self, MultiModalDataItems({**mm_items, "audio": AudioProcessorItems(bodies)}), hf_kwargs)
+        processed = upstream_apply(
+            self, MultiModalDataItems({**mm_items, "audio": AudioProcessorItems(bodies)}), hf_kwargs
+        )
         processed["audio_context"] = torch.tensor(context, dtype=torch.long)
         return processed
 
