@@ -21,8 +21,8 @@ import base64
 import io
 import json
 import logging
-from pathlib import Path
 import time
+from pathlib import Path
 
 import soundfile as sf
 import uvicorn
@@ -49,7 +49,7 @@ def _answers(questions: list[Question], probs: list[dict[str, float]]) -> list[d
     return [{"id": q.id, "probs": p, "answer": max(p, key=p.get)} for q, p in zip(questions, probs)]
 
 
-def create_app(engine: Engine, *, first_update_when_ready: bool = False) -> FastAPI:
+def create_app(engine: Engine) -> FastAPI:
     app = FastAPI(title="Dialog-DCN-1")
 
     @app.post("/v1/ask")
@@ -100,24 +100,23 @@ def create_app(engine: Engine, *, first_update_when_ready: bool = False) -> Fast
             while True:
                 await new_audio.wait()
                 new_audio.clear()
-                if first_update_when_ready and not st.ready:
+                if not st.ready:
                     # Before MIN_AUDIO, wait for the next audio frame rather than
                     # starting the normal post-answer interval early.
                     continue
                 t0 = time.perf_counter()
                 qs = questions
-                if st.ready:
-                    # Snapshot on the event loop, so appends during the engine call can't change the items.
-                    messages, items = engine.stream_request(st)
-                    probs = await asyncio.wrap_future(engine.submit_items(messages, items, qs))
-                    await ws.send_json(
-                        {
-                            "type": "answers",
-                            "audio_seconds": st.total_samples / 16_000,
-                            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
-                            "answers": _answers(qs, probs),
-                        }
-                    )
+                # Snapshot on the event loop, so appends during the engine call can't change the items.
+                messages, items = engine.stream_request(st)
+                probs = await asyncio.wrap_future(engine.submit_items(messages, items, qs))
+                await ws.send_json(
+                    {
+                        "type": "answers",
+                        "audio_seconds": st.total_samples / 16_000,
+                        "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                        "answers": _answers(qs, probs),
+                    }
+                )
                 await asyncio.sleep(max(0.0, interval - (time.perf_counter() - t0)))
 
         tasks = [asyncio.create_task(receive()), asyncio.create_task(answer())]
@@ -136,7 +135,9 @@ def create_app(engine: Engine, *, first_update_when_ready: bool = False) -> Fast
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", default=MODEL_W4A16, help="checkpoint folder or Hugging Face repo id (default: %(default)s)")
+    p.add_argument(
+        "--model", default=MODEL_W4A16, help="checkpoint folder or Hugging Face repo id (default: %(default)s)"
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument(
@@ -149,9 +150,6 @@ def main() -> None:
     p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
     p.add_argument("--warmup_request", help="JSON request with messages/questions to execute before serving")
-    p.add_argument(
-        "--first_update_when_ready", action="store_true", help="start the first update as soon as 0.1 s of audio arrives"
-    )
     args = p.parse_args()
     engine = Engine(
         args.model,
@@ -170,7 +168,7 @@ def main() -> None:
         logging.getLogger(__name__).warning(
             "Application warmup completed in %.1f ms", (time.perf_counter() - start) * 1000
         )
-    app = create_app(engine, first_update_when_ready=args.first_update_when_ready)
+    app = create_app(engine)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

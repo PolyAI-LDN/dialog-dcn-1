@@ -111,41 +111,10 @@ The model answers a stream's questions about all the audio the stream has heard.
 To ask about the present moment, say so in the question: "Is music playing now?" or "Was there music in the last 2
 seconds?"
 
-## Latency settings for the Qwen2.5-Omni 7B
-
-With Transformers 5.22.2, the 7B automatically computes audio-window split
-lengths once per encoder call and reuses that metadata across encoder layers.
-Other Transformers versions retain the original implementation; FlashAttention
-uses its existing path. The optimization preserves the attention backend and
-math and applies to this process's Qwen2.5-Omni audio classes. Compare baseline
-and optimized engines in separate processes.
-
-The following optional settings have been exercised with vLLM 0.34.0 and
-Transformers 5.22.2:
-
-```bash
-python -m dialog_dcn.server \
-  --warmup_request warmup-request.json
-```
-
-`--first_update_when_ready` starts the first decision as soon as the existing
-minimum of 0.1 seconds of audio has arrived. Without it, the regular update
-timer can begin before there is enough audio. Later updates keep their configured
-interval, measured from the earlier first update. This flag is off by default: the earlier first snapshot can
-contain less audio than the normal timer would collect, so its accuracy and
-turn-taking behavior need evaluation on representative calls before enabling it.
-
-`--warmup_request` accepts a JSON body in the same format as `POST /v1/ask`,
-including base64-encoded WAV audio and a `questions` list. It runs the request
-before the server starts listening. Use representative audio, question counts,
-and option counts to initialize the decision/log-probability path. This moves
-first-use work into readiness; it does not reduce total startup work or guarantee
-that every later audio shape is warmed.
-
-The existing `--max_merge_seconds 0` option can also be tested for merge-boundary
-latency. It keeps more committed audio items. Leave the default unchanged unless
-long-call measurements justify that tradeoff. Keep the 7B's 2-second encoder
-window alignment.
+On Qwen2.5-Omni with Transformers >=5.22.2, audio-window metadata is reused across encoder layers while FlashAttention
+keeps its existing path; streams start their first decision once 0.1 s of audio arrives, then follow the requested interval.
+Optionally pass `--warmup_request request.json`, using a representative `POST /v1/ask` body, to initialize the decision
+path before the server starts listening.
 
 ## What you can ask it
 

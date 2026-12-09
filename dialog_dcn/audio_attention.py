@@ -9,24 +9,20 @@ the 32-layer 7B audio tower. Tensor operations and attention are unchanged.
 from functools import wraps
 
 import transformers
+from packaging.version import Version
 
-# The wrappers below mirror these Transformers internals. Keep other versions
-# unmodified until their encoder API and exact outputs have been checked.
-SUPPORTED_TRANSFORMERS = frozenset({"5.22.2"})
+# Older Transformers releases retain their original encoder implementation.
+MIN_TRANSFORMERS_VERSION = Version("5.22.2")
 
 
 def split_lengths(feature_lengths: list[int], window: int) -> list[int]:
     """Lengths after the stride-2 conv, in exactly the encoder's chunk order."""
-    return [
-        (min(window, length - start) + 1) // 2
-        for length in feature_lengths
-        for start in range(0, length, window)
-    ]
+    return [(min(window, length - start) + 1) // 2 for length in feature_lengths for start in range(0, length, window)]
 
 
 def install() -> bool:
-    """Install on a verified Transformers version; otherwise leave it unchanged."""
-    if transformers.__version__ not in SUPPORTED_TRANSFORMERS:
+    """Install on Transformers >=5.22.2; leave older versions unchanged."""
+    if Version(transformers.__version__) < MIN_TRANSFORMERS_VERSION:
         return False
     from transformers.models.qwen2_5_omni import modeling_qwen2_5_omni as model
 
@@ -64,9 +60,15 @@ def install() -> bool:
         splits = [x.split(lengths, dim=2) for x in (query, key, value)]
         outputs = [
             attention_fn(
-                self, q, k, v, attention_mask=None, scaling=self.scaling,
+                self,
+                q,
+                k,
+                v,
+                attention_mask=None,
+                scaling=self.scaling,
                 dropout=0.0 if not self.training else self.attention_dropout,
-                is_causal=False, **kwargs,
+                is_causal=False,
+                **kwargs,
             )[0]
             for q, k, v in zip(*splits)
         ]

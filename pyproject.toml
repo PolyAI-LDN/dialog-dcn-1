@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy",
+    "packaging",
     # The processor loads its image and video processors even for audio-only use.
     "pillow",
     "scipy",
