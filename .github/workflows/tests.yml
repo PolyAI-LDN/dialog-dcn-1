@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Transformers ${{ matrix.transformers }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pinned version is the one the code was checked against; latest catches upstream changes.
+        transformers: ["5.22.2", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: Install
+        env:
+          TRANSFORMERS: ${{ matrix.transformers == 'latest' && 'transformers' || format('transformers=={0}', matrix.transformers) }}
+        run: |
+          uv venv
+          uv pip install --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu \
+            -e ".[test]" "$TRANSFORMERS"
+          uv pip list | grep -iE "^(torch|transformers) "
+      - name: Test
+        run: uv run --no-sync python -m unittest discover -s tests -v
