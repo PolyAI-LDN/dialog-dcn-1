@@ -20,6 +20,8 @@ import asyncio
 import base64
 import io
 import json
+import logging
+from pathlib import Path
 import time
 
 import soundfile as sf
@@ -47,7 +49,7 @@ def _answers(questions: list[Question], probs: list[dict[str, float]]) -> list[d
     return [{"id": q.id, "probs": p, "answer": max(p, key=p.get)} for q, p in zip(questions, probs)]
 
 
-def create_app(engine: Engine) -> FastAPI:
+def create_app(engine: Engine, *, first_update_when_ready: bool = False) -> FastAPI:
     app = FastAPI(title="Dialog-DCN-1")
 
     @app.post("/v1/ask")
@@ -98,6 +100,10 @@ def create_app(engine: Engine) -> FastAPI:
             while True:
                 await new_audio.wait()
                 new_audio.clear()
+                if first_update_when_ready and not st.ready:
+                    # Before MIN_AUDIO, wait for the next audio frame rather than
+                    # starting the normal post-answer interval early.
+                    continue
                 t0 = time.perf_counter()
                 qs = questions
                 if st.ready:
@@ -142,6 +148,13 @@ def main() -> None:
     )
     p.add_argument("--max_text_tokens", type=int, default=8192, help="room for every message's text and the question")
     p.add_argument("--gpu_memory_utilization", type=float, default=0.85)
+    p.add_argument(
+        "--optimize_audio_attention", action="store_true", help="reuse audio split metadata across encoder layers"
+    )
+    p.add_argument("--warmup_request", help="JSON request with messages/questions to execute before serving")
+    p.add_argument(
+        "--first_update_when_ready", action="store_true", help="start the first update as soon as 0.1 s of audio arrives"
+    )
     args = p.parse_args()
     engine = Engine(
         args.model,
@@ -150,8 +163,19 @@ def main() -> None:
         max_audio_seconds=args.max_audio_seconds,
         max_text_tokens=args.max_text_tokens,
         gpu_memory_utilization=args.gpu_memory_utilization,
+        optimize_audio_attention=args.optimize_audio_attention,
     )
-    uvicorn.run(create_app(engine), host=args.host, port=args.port)
+    if args.warmup_request:
+        request = json.loads(Path(args.warmup_request).read_text())
+        # Same wire format as /v1/ask. Use representative audio and question/option counts.
+        questions = [Question.from_dict(q) for q in request["questions"]]
+        start = time.perf_counter()
+        engine.ask(_messages(request["messages"]), questions)
+        logging.getLogger(__name__).warning(
+            "Application warmup completed in %.1f ms", (time.perf_counter() - start) * 1000
+        )
+    app = create_app(engine, first_update_when_ready=args.first_update_when_ready)
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

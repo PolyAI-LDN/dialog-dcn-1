@@ -111,6 +111,41 @@ The model answers a stream's questions about all the audio the stream has heard.
 To ask about the present moment, say so in the question: "Is music playing now?" or "Was there music in the last 2
 seconds?"
 
+## Optional latency settings for the Qwen2.5-Omni 7B
+
+The following opt-in settings have been exercised with vLLM 0.34.0 and
+Transformers 5.22.2:
+
+```bash
+python -m dialog_dcn.server \
+  --optimize_audio_attention \
+  --first_update_when_ready \
+  --warmup_request warmup-request.json
+```
+
+`--optimize_audio_attention` computes audio-window split lengths once per
+encoder call and reuses that metadata across encoder layers. It preserves the
+existing attention backend and math. The patch applies to this process's
+Qwen2.5-Omni audio classes; launch baseline and optimized engines in separate
+processes when comparing them.
+
+`--first_update_when_ready` starts the first decision as soon as the existing
+minimum of 0.1 seconds of audio has arrived. Without it, the regular update
+timer can begin before there is enough audio. Subsequent updates keep their
+configured cadence.
+
+`--warmup_request` accepts a JSON body in the same format as `POST /v1/ask`,
+including base64-encoded WAV audio and a `questions` list. It runs the request
+before the server starts listening. Use representative audio, question counts,
+and option counts to initialize the decision/log-probability path. This moves
+first-use work into readiness; it does not reduce total startup work or guarantee
+that every later audio shape is warmed.
+
+The existing `--max_merge_seconds 0` option can also be tested for merge-boundary
+latency. It keeps more committed audio items. Leave the default unchanged unless
+long-call measurements justify that tradeoff. Keep the 7B's 2-second encoder
+window alignment.
+
 ## What you can ask it
 
 You write each question in your own words. These are some of the kinds of question it was trained on.
