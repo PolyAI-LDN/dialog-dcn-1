@@ -1,10 +1,12 @@
 """CPU checks that need no model weights and no vLLM."""
 
 import importlib
+import pkgutil
 import unittest
 
 import numpy as np
 
+import dialog_dcn
 from dialog_dcn.audio import SAMPLE_RATE, pcm16_to_float, to_model_audio
 from dialog_dcn.prompt import Message, Question, probs_from_logprobs, question_text, render
 
@@ -24,9 +26,9 @@ class FakeProcessor:
 
 class SmokeTest(unittest.TestCase):
     def test_modules_import_without_vllm(self):
-        for name in ("dialog_dcn", "dialog_dcn.client", "dialog_dcn.engine", "dialog_dcn.hf", "dialog_dcn.server"):
-            with self.subTest(module=name):
-                importlib.import_module(name)
+        for module in pkgutil.iter_modules(dialog_dcn.__path__, "dialog_dcn."):
+            with self.subTest(module=module.name):
+                importlib.import_module(module.name)
 
     def test_question_text(self):
         q = Question("Has the caller finished?", [" Yes. ", "No."])
