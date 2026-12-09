@@ -24,7 +24,9 @@ def main() -> None:
 
     messages = [Message("user", audio=load_audio(TESTDATA / "keypad-tones.wav"))]
     questions = [
-        Question("What kind of sound is this?", ["Keypad tones.", "A ringback tone.", "A busy tone.", "Speech.", "Music."]),
+        Question(
+            "What kind of sound is this?", ["Keypad tones.", "A ringback tone.", "A busy tone.", "Speech.", "Music."]
+        ),
         Question("How many keys were pressed?", ["One.", "Two.", "Three.", "Four.", "Five."]),
         Question("Is there background noise?", ["Yes.", "No."]),
     ]

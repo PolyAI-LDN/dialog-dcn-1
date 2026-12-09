@@ -75,9 +75,7 @@ def chat_messages(messages: list[Message], q: Question) -> list[dict]:
     return out
 
 
-def render(
-    processor, messages: list[Message], q: Question, audio_items: list[int] | None = None, span=("", "")
-) -> str:
+def render(processor, messages: list[Message], q: Question, audio_items: list[int] | None = None, span=("", "")) -> str:
     """The prompt text, with each audio split into its count in `audio_items` of consecutive audio items (default 1).
 
     Consecutive items share one audio span, so the model reads them as one continuous clip. Only the last audio

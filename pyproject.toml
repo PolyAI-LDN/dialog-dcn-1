@@ -25,6 +25,12 @@ server = [
     "uvicorn[standard]",
     "vllm==0.34.0",
 ]
+# The server's dependencies without vLLM, which the tests don't need.
+test = [
+    "fastapi",
+    "httpx",
+    "uvicorn",
+]
 
 [build-system]
 requires = ["hatchling"]
