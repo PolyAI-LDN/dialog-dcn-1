@@ -130,7 +130,9 @@ def create_app(engine: Engine) -> FastAPI:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", default=MODEL_W4A16, help="checkpoint folder or Hugging Face repo id (default: %(default)s)")
+    p.add_argument(
+        "--model", default=MODEL_W4A16, help="checkpoint folder or Hugging Face repo id (default: %(default)s)"
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument(

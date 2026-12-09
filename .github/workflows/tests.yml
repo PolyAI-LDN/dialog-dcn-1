@@ -1,0 +1,44 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # Pinned so a ruff release with new rules or formatting doesn't fail unrelated PRs.
+      - run: uvx ruff@0.17.6 check .
+      - run: uvx ruff@0.17.6 format --check .
+
+  test:
+    name: Transformers ${{ matrix.transformers }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pinned version is the one the code was checked against; latest catches upstream changes.
+        transformers: ["5.22.2", "latest"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Install
+        env:
+          TRANSFORMERS: ${{ matrix.transformers == 'latest' && 'transformers' || format('transformers=={0}', matrix.transformers) }}
+        run: |
+          uv venv
+          uv pip install --torch-backend cpu -e ".[test]" "$TRANSFORMERS"
+          uv pip list | grep -iE "^(torch|torchvision|transformers) "
+      - name: Test
+        run: uv run --no-sync python -m unittest discover -s tests -v
