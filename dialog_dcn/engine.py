@@ -156,11 +156,14 @@ class Engine:
         gpu_memory_utilization: float = 0.85,
         max_text_tokens: int = 8192,
         prune_lm_head: bool = True,
+        fp32_logits: bool = True,
         **engine_kwargs,
     ):
         """`commit_seconds` defaults to 2 s on the 7B and 8 s on the others.
 
         Pruning keeps only the answer letters. Set `prune_lm_head=False` to retain the full output vocabulary.
+        The lm_head outputs fp32 logits, so option probabilities aren't rounded to the model's dtype. Set
+        `fp32_logits=False` to keep the model's dtype.
         """
         self.family = fam = family(model)
         if fam is FAMILIES["qwen2_5_omni"]:
@@ -229,7 +232,10 @@ class Engine:
             **engine_kwargs,
         )
         self._thread = threading.Thread(
-            target=self._run, args=(LLM, llm_kwargs, started, prune_lm_head), name="vllm", daemon=True
+            target=self._run,
+            args=(LLM, llm_kwargs, started, prune_lm_head, fp32_logits),
+            name="vllm",
+            daemon=True,
         )
         self._thread.start()
         self.llm = started.result()
@@ -310,16 +316,13 @@ class Engine:
         self._jobs.put(None)
         self._thread.join()
 
-    def _run(self, llm_cls: type, llm_kwargs: dict, started: Future, prune_lm_head: bool) -> None:
+    def _run(self, llm_cls: type, llm_kwargs: dict, started: Future, prune_lm_head: bool, fp32_logits: bool) -> None:
         try:
-            if prune_lm_head:
-                option_ids, remap = lm_head.option_id_map(self.processor.tokenizer)
-                with lm_head.prune_on_load(option_ids, remap) as state:
-                    llm = llm_cls(**llm_kwargs)
-                if state.pruned:
-                    self._option_remap = remap
-            else:
+            option_ids, remap = lm_head.option_id_map(self.processor.tokenizer) if prune_lm_head else ([], {})
+            with lm_head.adapt_on_load(option_ids, remap, fp32_logits=fp32_logits) as state:
                 llm = llm_cls(**llm_kwargs)
+            if state.pruned:
+                self._option_remap = remap
             started.set_result(llm)
         except BaseException as e:  # noqa: BLE001  the constructor's caller re-raises it
             started.set_exception(e)

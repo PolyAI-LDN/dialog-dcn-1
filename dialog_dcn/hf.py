@@ -8,6 +8,7 @@ python -m dialog_dcn.hf --audio examples/testdata/booking-reference.wav \
 """
 
 import argparse
+import contextlib
 import json
 
 import numpy as np
@@ -29,6 +30,9 @@ class HFModel:
         self.processor = AutoProcessor.from_pretrained(path)
         model_class = getattr(transformers, fam.hf_class)
         self.model = model_class.from_pretrained(path, dtype=dtype).to(device).eval()
+        # `ask` reads only the last position's logits; not every model class takes logits_to_keep.
+        head = self.model.get_output_embeddings()
+        head.forward = lambda x: fp32_linear(head, x[:, -1:])
         self.device = device
 
     def prompt(self, messages: list[Message], question: Question) -> str:
@@ -71,6 +75,19 @@ class HFModel:
                 "input_features_mask": audio["attention_mask"],
             }
         )
+
+
+def fp32_linear(head: torch.nn.Linear, x: torch.Tensor) -> torch.Tensor:
+    """`head(x)` with fp32 output, so bf16 rounding doesn't put option log-odds on a 0.125 grid."""
+    out = None
+    if x.is_cuda and x.dtype in (torch.float16, torch.bfloat16):
+        # Accumulate straight into fp32, without an fp32 copy of the full-vocabulary weight.
+        with contextlib.suppress(TypeError):  # older torch has no out_dtype
+            out = torch.mm(x.reshape(-1, x.shape[-1]), head.weight.t(), out_dtype=torch.float32)
+            out = out.reshape(*x.shape[:-1], -1)
+    if out is None:
+        out = x.float() @ head.weight.float().t()
+    return out if head.bias is None else out + head.bias.float()
 
 
 def qwen3_asr_audio_tokens(frames: int) -> int:
