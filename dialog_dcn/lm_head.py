@@ -118,15 +118,27 @@ def prune_model(model, option_ids: list[int], remap: dict[int, int]) -> bool:
     return True
 
 
-def set_fp32_logits(model) -> None:
-    """Project every logits processor's lm_head into fp32, so option log-odds aren't rounded to bf16's 0.125 grid."""
+def set_fp32_logits(model) -> bool:
+    """Project each unquantized lm_head into fp32, so option log-odds aren't rounded to bf16's 0.125 grid."""
     import torch
+    from vllm.model_executor.layers.linear import UnquantizedLinearMethod
     from vllm.model_executor.layers.logits_processor import LogitsProcessor
+    from vllm.model_executor.layers.vocab_parallel_embedding import UnquantizedEmbeddingMethod
 
+    changed = False
     # Set on the module itself: vLLM builds some language models from a nested config that hf_overrides don't reach.
     for module in model.modules():
-        if isinstance(module, LogitsProcessor):
-            module.head_dtype = torch.float32
+        processor = getattr(module, "logits_processor", None)
+        method = getattr(getattr(module, "lm_head", None), "quant_method", None)
+        # vLLM only supports an fp32 head_dtype for an unquantized lm_head.
+        if isinstance(processor, LogitsProcessor) and isinstance(
+            method, (UnquantizedEmbeddingMethod, UnquantizedLinearMethod)
+        ):
+            processor.head_dtype = torch.float32
+            changed = True
+    if not changed:
+        logger.warning("Found no unquantized lm_head, so option probabilities keep the model's dtype")
+    return changed
 
 
 @contextlib.contextmanager

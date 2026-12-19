@@ -128,6 +128,11 @@ class EngineDefaultsTest(unittest.TestCase):
             self.assertEqual(kwargs["fp32_logits"], engine_kwargs.get("fp32_logits", True))
         return captured
 
+    def test_fp32_logits_passed_to_load_hook(self):
+        self._captured_llm_kwargs()  # defaults to fp32
+        self._captured_llm_kwargs(fp32_logits=False)
+        self._captured_llm_kwargs(expect_prune=False, prune_lm_head=False, fp32_logits=False)
+
     def test_defaults_to_piecewise_cudagraphs_and_respects_overrides(self):
         default_kw = self._captured_llm_kwargs()
         self.assertEqual(default_kw["compilation_config"], {"cudagraph_mode": "PIECEWISE"})
