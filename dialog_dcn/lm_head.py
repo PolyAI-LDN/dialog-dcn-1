@@ -4,6 +4,8 @@ Dialog-DCN-1 only reads single-token logprobs for option letters (LETTERS, up to
 the question's options, where the full-vocabulary logsumexp cancels identically. Gathering only those rows into a
 Tensor-Core-padded lm_head frees unused head weights before vLLM profiles memory and allocates the KV cache (594 MiB on
 30B-A3B, ~1.01 GiB on 7B) and shrinks logits projection and log-softmax by >1,000x across all model sizes.
+
+The same load hook makes the lm_head output fp32 logits, so option probabilities vary smoothly.
 """
 
 from __future__ import annotations
@@ -116,14 +118,41 @@ def prune_model(model, option_ids: list[int], remap: dict[int, int]) -> bool:
     return True
 
 
+def set_fp32_logits(model) -> bool:
+    """Project each unquantized lm_head into fp32, so option log-odds aren't rounded to bf16's 0.125 grid."""
+    import torch
+    from vllm.model_executor.layers.linear import UnquantizedLinearMethod
+    from vllm.model_executor.layers.logits_processor import LogitsProcessor
+    from vllm.model_executor.layers.vocab_parallel_embedding import UnquantizedEmbeddingMethod
+
+    changed = False
+    # Set on the module itself: vLLM builds some language models from a nested config that hf_overrides don't reach.
+    for module in model.modules():
+        processor = getattr(module, "logits_processor", None)
+        method = getattr(getattr(module, "lm_head", None), "quant_method", None)
+        # vLLM only supports an fp32 head_dtype for an unquantized lm_head.
+        if isinstance(processor, LogitsProcessor) and isinstance(
+            method, (UnquantizedEmbeddingMethod, UnquantizedLinearMethod)
+        ):
+            processor.head_dtype = torch.float32
+            changed = True
+    if not changed:
+        logger.warning("Found no unquantized lm_head, so option probabilities keep the model's dtype")
+    return changed
+
+
 @contextlib.contextmanager
-def prune_on_load(option_ids: list[int], remap: dict[int, int]) -> Iterator[PruneState]:
-    """Hook vLLM's BaseModelLoader.load_model to prune lm_head before KV-cache memory profiling."""
+def adapt_on_load(option_ids: list[int], remap: dict[int, int], fp32_logits: bool = False) -> Iterator[PruneState]:
+    """Hook vLLM's BaseModelLoader.load_model to prune lm_head and set fp32 logits before KV-cache memory profiling.
+
+    Pruning needs at least _MIN_PRUNED_OPTIONS option ids; pass none to only set fp32 logits.
+    """
     import torch
     from vllm.model_executor.model_loader.base_loader import BaseModelLoader
 
     state = PruneState()
-    if len(option_ids) < _MIN_PRUNED_OPTIONS:
+    prune = len(option_ids) >= _MIN_PRUNED_OPTIONS
+    if not (prune or fp32_logits):
         yield state
         return
 
@@ -136,6 +165,10 @@ def prune_on_load(option_ids: list[int], remap: dict[int, int]) -> Iterator[Prun
             model = upstream(self, vllm_config, model_config, prefix=prefix)
             # A fork inherits the hook and thread identity, but can't tell the parent to remap option ids.
             if os.getpid() != owner_pid or threading.current_thread() is not owner:
+                return model
+            if fp32_logits:
+                set_fp32_logits(model)
+            if not prune:
                 return model
             try:
                 if not prune_model(model, option_ids, remap):

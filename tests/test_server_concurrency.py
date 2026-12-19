@@ -118,13 +118,20 @@ class EngineDefaultsTest(unittest.TestCase):
             patch("dialog_dcn.engine.features.install"),
             patch("dialog_dcn.engine.qwen3.pad_conv_blocks"),
             patch("dialog_dcn.engine.AutoProcessor.from_pretrained", return_value=fake_proc),
-            patch("dialog_dcn.engine.lm_head.prune_on_load") as prune_ctx,
+            patch("dialog_dcn.engine.lm_head.adapt_on_load") as load_ctx,
         ):
-            prune_ctx.return_value.__enter__.return_value = SimpleNamespace(pruned=False)
+            load_ctx.return_value.__enter__.return_value = SimpleNamespace(pruned=False)
             with self.assertRaises(StopAfterKwargs):
                 Engine("unused", **engine_kwargs)
-            self.assertEqual(prune_ctx.called, expect_prune)
+            (option_ids, _), kwargs = load_ctx.call_args
+            self.assertEqual(bool(option_ids), expect_prune)
+            self.assertEqual(kwargs["fp32_logits"], engine_kwargs.get("fp32_logits", True))
         return captured
+
+    def test_fp32_logits_passed_to_load_hook(self):
+        self._captured_llm_kwargs()  # defaults to fp32
+        self._captured_llm_kwargs(fp32_logits=False)
+        self._captured_llm_kwargs(expect_prune=False, prune_lm_head=False, fp32_logits=False)
 
     def test_defaults_to_piecewise_cudagraphs_and_respects_overrides(self):
         default_kw = self._captured_llm_kwargs()

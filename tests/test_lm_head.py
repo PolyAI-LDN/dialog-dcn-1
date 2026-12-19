@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from dialog_dcn.lm_head import option_id_map, prune_model, prune_on_load
+from dialog_dcn.lm_head import adapt_on_load, option_id_map, prune_model
 from dialog_dcn.prompt import LETTERS, Question, probs_from_logprobs
 
 
@@ -238,7 +238,7 @@ class LMHeadPruningTest(unittest.TestCase):
             m = make_model()
             self.assertFalse(prune_model(m, ids[:10], {k: remap[k] for k in ids[:10]}))
 
-    def test_prune_on_load_hooks_and_restores_loader(self):
+    def test_adapt_on_load_hooks_and_restores_loader(self):
         tok = _make_full_tokenizer()
         ids, remap = option_id_map(tok)
         head = FakeParallelLMHead(512, 8, params_dtype=torch.float32)
@@ -250,7 +250,7 @@ class LMHeadPruningTest(unittest.TestCase):
         with patch.dict(sys.modules, _fake_vllm_modules()), patch.object(torch, "accelerator", create=True) as device:
             device.is_available.return_value = False
             original = FakeBaseModelLoader.load_model
-            with prune_on_load(ids, remap) as state:
+            with adapt_on_load(ids, remap) as state:
                 # A second engine may opt out of pruning while the hook is installed.
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     other = pool.submit(loader.load_model, None, None).result()
@@ -268,7 +268,7 @@ class LMHeadPruningTest(unittest.TestCase):
             self.assertIs(FakeBaseModelLoader.load_model, original)
 
             # A genuine loader error must still reach the caller.
-            with self.assertRaises(AttributeError), prune_on_load(ids, remap):
+            with self.assertRaises(AttributeError), adapt_on_load(ids, remap):
                 FakeBaseModelLoader().load_model(None, None)
             self.assertIs(FakeBaseModelLoader.load_model, original)
 
@@ -292,7 +292,7 @@ class LMHeadPruningTest(unittest.TestCase):
         with (
             patch.dict(sys.modules, _fake_vllm_modules()),
             self.assertLogs("dialog_dcn.lm_head", level="WARNING") as logs,
-            prune_on_load(ids, remap) as state,
+            adapt_on_load(ids, remap) as state,
         ):
             self.assertIs(loader.load_model(None, None), model)
         self.assertIsInstance(logs.records[0].exc_info[1], AttributeError)
